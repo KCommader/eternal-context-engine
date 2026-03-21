@@ -61,8 +61,6 @@ The AI never decides the tier — the engine's classifier does.
   python engine/mcp_server.py --transport http --port 8766
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import os
@@ -73,6 +71,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+
+# Optional HTTP transport deps — imported at module level so FastAPI can
+# resolve all type annotations properly (local imports break Pydantic forward refs).
+try:
+    from fastapi import FastAPI, Request, HTTPException
+    from fastapi.responses import JSONResponse
+    import uvicorn
+    _HTTP_TRANSPORT_AVAILABLE = True
+except ImportError:
+    _HTTP_TRANSPORT_AVAILABLE = False
 
 sys.path.insert(0, str(Path(__file__).parent))
 from memory_classifier import classify, write_to_tier, MemoryTier
@@ -93,7 +101,7 @@ from context_state import (
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "command-center"
-SERVER_VERSION = "1.4.0"
+from __version__ import __version__ as SERVER_VERSION
 
 ENGINE_URL = os.environ.get("OMNI_ENGINE_URL", "http://127.0.0.1:8765")
 ENGINE_API_KEY = os.environ.get("OMNI_API_KEY", "")
@@ -1389,11 +1397,7 @@ async def run_http(port: int) -> None:
       HTTP lets one Command Center instance serve every machine on your network.
       One vault. One memory. Accessible from laptop, desktop, and agents alike.
     """
-    try:
-        from fastapi import FastAPI, Request, HTTPException
-        from fastapi.responses import JSONResponse
-        import uvicorn
-    except ImportError:
+    if not _HTTP_TRANSPORT_AVAILABLE:
         print(
             "ERROR: HTTP transport requires fastapi and uvicorn.\n"
             "Install with: pip install fastapi uvicorn",
