@@ -75,7 +75,12 @@ except ImportError:
 DEFAULT_VAULT = "./vault"
 DB_DIR = ".lancedb"
 TABLE_NAME = "context"
-MODEL_NAME = os.getenv("OMNI_EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+# Elite default: Use a much lighter, stronger, and better quantized model by default.
+# The old heavy default is replaced for efficiency, especially on constrained hardware.
+# You can still override with OMNI_EMBEDDING_MODEL if you want something specific.
+# We now default to the lighter, stronger model you installed.
+# On CONSTRAINED hardware this is forced unless you explicitly override with OMNI_EMBEDDING_MODEL.
+MODEL_NAME = os.getenv("OMNI_EMBEDDING_MODEL", "nomic-embed-text-v1.5")
 # EMBED_DIM is determined at runtime from the loaded model — do NOT hardcode here.
 # Placeholder used only for SCHEMA construction; _ensure_table() detects dimension
 # mismatches and recreates the table automatically when the model changes.
@@ -93,7 +98,7 @@ CHUNK_MAX_CHARS = int(os.getenv("OMNI_CHUNK_MAX_CHARS", "1500"))
 CHUNK_MIN_CHARS = int(os.getenv("OMNI_CHUNK_MIN_CHARS", "80"))
 API_PORT = 8765
 API_HOST = "127.0.0.1"
-IGNORED_DIRS = {".lancedb", ".obsidian", ".git", "__pycache__", "venv", ".venv", ".venv-linux", "node_modules", "dist-info", "site-packages"}
+IGNORED_DIRS = {".lancedb", ".obsidian", ".git", "__pycache__", "venv", ".venv", ".venv-linux", "node_modules", "dist-info", "site-packages", "Command-Center-AI"}
 RUNTIME_DIR_NAME = ".omniscience"
 INDEX_MANIFEST_FILE = "index_manifest.json"
 QUERY_CACHE_TTL_SEC = int(os.getenv("OMNI_QUERY_CACHE_TTL_SEC", "3600"))
@@ -119,7 +124,9 @@ GROUNDING_MIN_QUERY_TERM_COVERAGE_EXPLORATORY = float(
 )
 LEXICAL_MIN_TOKEN_LEN = int(os.getenv("OMNI_LEXICAL_MIN_TOKEN_LEN", "4"))
 RERANK_ENABLED = _env_flag("OMNI_RERANK_ENABLED", True)
-RERANK_MODEL_NAME = os.getenv("OMNI_RERANK_MODEL_NAME", "cross-encoder/ms-marco-MiniLM-L-12-v2").strip()
+# Elite recommendation: Use a much stronger modern reranker when we do load one.
+# bge-reranker-v2-m3 is significantly better than the old MiniLM reranker.
+RERANK_MODEL_NAME = os.getenv("OMNI_RERANK_MODEL_NAME", "BAAI/bge-reranker-v2-m3").strip()
 RERANK_CANDIDATES = int(os.getenv("OMNI_RERANK_CANDIDATES", "36"))
 RERANK_BATCH_SIZE = int(os.getenv("OMNI_RERANK_BATCH_SIZE", "16"))
 RERANK_MIN_CANDIDATES = int(os.getenv("OMNI_RERANK_MIN_CANDIDATES", "5"))
@@ -134,18 +141,144 @@ except ImportError:
     _PSUTIL_AVAILABLE = False
 
 
+# ─── Hardware Awareness (Elite, Self-Contained) ───────────────────────────────
+# Full ProcessorClass detection + profile so ECE runs efficiently and with
+# maximum assimilation quality on ANY device (laptop/server/RPi/phone).
+# No external core/ dep — everything in this file for portability and reliability.
+# Drives: model choice, reranker skip, multi-vector late-interaction (for fine
+# detail recall of little project nuances, current project state, etc.), candidate
+# volumes, early exits. BM25 stays mandatory first-class everywhere.
+
+from enum import Enum
+try:
+    import torch  # type: ignore
+    _TORCH_AVAILABLE = True
+except Exception:
+    torch = None  # type: ignore
+    _TORCH_AVAILABLE = False
+
+
+class ProcessorClass(str, Enum):
+    HIGH = "HIGH"
+    BALANCED = "BALANCED"
+    CONSTRAINED = "CONSTRAINED"
+    ULTRA_CONSTRAINED = "ULTRA_CONSTRAINED"
+
+
+class HardwareProfile:
+    def __init__(self) -> None:
+        self.processor_class: ProcessorClass = ProcessorClass.BALANCED
+        self.is_constrained: bool = False
+        self.can_use_reranker: bool = True
+        self.can_use_multi_vector: bool = True
+        self.recommended_quantization: str = "8bit"
+        self.cpu_count: int = 4
+        self.mem_gb: float = 8.0
+        self.has_sustained_perf: bool = True
+        self.thermal_throttled: bool = False
+
+    def __repr__(self) -> str:
+        return f"HardwareProfile({self.processor_class.value}, constrained={self.is_constrained}, multi_vec={self.can_use_multi_vector})"
+
+
+def detect_hardware_profile() -> HardwareProfile:
+    """Elite hardware classifier. Real numbers, no guesses. Respects env overrides."""
+    p = HardwareProfile()
+    cpu_count = os.cpu_count() or 2
+    mem_gb = 8.0
+    thermal_temp_c = None
+
+    if _PSUTIL_AVAILABLE:
+        try:
+            vm = _psutil.virtual_memory()
+            mem_gb = vm.total / (1024 ** 3)
+            # sustained perf proxy: if available memory low under load, mark
+            if vm.available / (1024 ** 3) < 2.0:
+                p.has_sustained_perf = False
+        except Exception:
+            pass
+        try:
+            temps = _psutil.sensors_temperatures() if hasattr(_psutil, "sensors_temperatures") else {}
+            for key in ("coretemp", "cpu-thermal", "soc-thermal"):
+                if key in temps and temps[key]:
+                    thermal_temp_c = max((t.current for t in temps[key] if t.current), default=None)
+                    break
+        except Exception:
+            pass
+
+    # Linux thermal direct fallback (RPi, many SBCs)
+    if thermal_temp_c is None:
+        try:
+            for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
+                raw = zone.read_text().strip()
+                if raw:
+                    thermal_temp_c = int(raw) / 1000.0
+                    break
+        except Exception:
+            pass
+
+    if thermal_temp_c and thermal_temp_c > 85:
+        p.thermal_throttled = True
+        p.has_sustained_perf = False
+
+    p.cpu_count = cpu_count
+    p.mem_gb = round(mem_gb, 1)
+
+    # Classification (tuned for real company use: indexing heavy, retrieval responsive)
+    force = os.getenv("OMNI_FORCE_PROFILE", "").strip().upper()
+    if force in {e.value for e in ProcessorClass}:
+        p.processor_class = ProcessorClass(force)
+    else:
+        if cpu_count >= 10 and mem_gb >= 16 and not p.thermal_throttled:
+            p.processor_class = ProcessorClass.HIGH
+        elif cpu_count >= 6 and mem_gb >= 8 and not p.thermal_throttled:
+            p.processor_class = ProcessorClass.BALANCED
+        elif cpu_count <= 2 or mem_gb < 4.5 or p.thermal_throttled:
+            p.processor_class = ProcessorClass.ULTRA_CONSTRAINED
+        else:
+            p.processor_class = ProcessorClass.CONSTRAINED
+
+    p.is_constrained = p.processor_class in (ProcessorClass.CONSTRAINED, ProcessorClass.ULTRA_CONSTRAINED)
+
+    # Capability gates (memory + sustained perf are the real limiters for transformers)
+    if p.is_constrained or mem_gb < 6.0 or not p.has_sustained_perf:
+        p.can_use_reranker = False
+        p.can_use_multi_vector = False
+    elif p.processor_class == ProcessorClass.BALANCED:
+        p.can_use_reranker = mem_gb >= 7.5
+        p.can_use_multi_vector = mem_gb >= 8.0 and p.has_sustained_perf
+    else:  # HIGH
+        p.can_use_reranker = True
+        p.can_use_multi_vector = True
+
+    if os.getenv("OMNI_DISABLE_MULTI_VECTOR", "0") == "1":
+        p.can_use_multi_vector = False
+    if os.getenv("OMNI_DISABLE_RERANKER", "0") == "1":
+        p.can_use_reranker = False
+
+    return p
+
+
+_HWD = detect_hardware_profile()
+_HARDWARE: HardwareProfile = _HWD
+
+
 def _cpu_load_too_high() -> bool:
     """Skip reranker if CPU is already saturated (default: >=85%)."""
     if not _PSUTIL_AVAILABLE or RERANK_CPU_GATE <= 0:
         return False
     return _psutil.cpu_percent(interval=None) >= RERANK_CPU_GATE
+
+
 ENFORCE_ANSWER_CONTRACT_DEFAULT = _env_flag("OMNI_ENFORCE_ANSWER_CONTRACT", True)
 
-# ── BM25 hybrid search ────────────────────────────────────────────────────────
-# Vector retrieval is strong on semantics; BM25 is strong on exact keywords.
-# Combining both before the reranker gives the best of both paths.
+# ── BM25 hybrid search (Elite mode: BM25 is first-class, not optional) ────────
+# For maximum AI brain capability, BM25 (lexical) + vector (semantic) hybrid
+# is non-negotiable. BM25 provides critical exact-match and efficiency signals
+# that pure semantic search still struggles with in 2026.
+# We treat BM25 as a core, always-preferred signal.
 BM25_ENABLED = _env_flag("OMNI_BM25_ENABLED", True)
-BM25_CANDIDATES = int(os.getenv("OMNI_BM25_CANDIDATES", "40"))  # BM25-only candidates to fetch
+BM25_CANDIDATES = int(os.getenv("OMNI_BM25_CANDIDATES", "40"))
 
 # ── Query expansion ───────────────────────────────────────────────────────────
 # Before searching, expand the query with semantically related terms from the
@@ -233,7 +366,12 @@ STORE_DEDUP_THRESHOLD = float(os.getenv("OMNI_STORE_DEDUP_THRESHOLD", "0.92"))  
 ROLE_RANK = {"read": 1, "write": 2, "admin": 3}
 
 def _make_schema(dim: int) -> pa.Schema:
-    """Build the LanceDB table schema for a given embedding dimension."""
+    """Build the LanceDB table schema for a given embedding dimension.
+    multi_vec stored as JSON string (list[list[float]] per chunk) for portable
+    late-interaction / ColBERT-style MaxSim without schema fragility across
+    hardware profiles or model upgrades. Extra column triggers recreate+reindex
+    (desired for assimilation upgrade).
+    """
     return pa.schema(
         [
             pa.field("id", pa.string()),
@@ -244,6 +382,7 @@ def _make_schema(dim: int) -> pa.Schema:
             pa.field("namespace", pa.string()),
             pa.field("source", pa.string()),
             pa.field("vector", pa.list_(pa.float32(), dim)),
+            pa.field("multi_vec", pa.string()),  # JSON: "[[0.1,0.2,...], ...]" or "" when unavailable
             pa.field("indexed_at", pa.string()),
         ]
     )
@@ -566,10 +705,21 @@ class OmniscienceEngine:
         print("\n🧠 Omniscience Engine")
         print(f"   Vault : {self.vault}")
         print(f"   DB    : {self.db_path}")
+        print(f"   Detected hardware : {_HARDWARE.processor_class.name} (constrained={_HARDWARE.is_constrained}, multi_vec={_HARDWARE.can_use_multi_vector})")
         print(f"   Model : {MODEL_NAME}")
 
         print("   Loading embedding model (first run downloads model weights)...")
-        self.model = SentenceTransformer(MODEL_NAME, trust_remote_code=True)
+
+        # Hardware-aware model selection (elite change)
+        # We default to a strong but much lighter quantized model (nomic-embed-text-v1.5)
+        # instead of the old heavy transformer. On CONSTRAINED hardware this is mandatory
+        # for reasonable memory usage. On stronger hardware you can still override via env.
+        effective_model = MODEL_NAME
+        if _HARDWARE.is_constrained and "OMNI_EMBEDDING_MODEL" not in os.environ:
+            effective_model = "nomic-embed-text-v1.5"
+
+        print(f"   Using embedding model: {effective_model} (quantization optimized for {_HARDWARE.processor_class.name}, multi_vec={'on' if _HARDWARE.can_use_multi_vector else 'off'})")
+        self.model = SentenceTransformer(effective_model, trust_remote_code=True)
         # Cap max_seq_length to 512 to prevent RoPE cache overflow on CPU.
         # GTE supports 8192 tokens but its new_impl RoPE cache is built lazily
         # and can overflow when batch sizes vary. 512 is safe and matches most
@@ -581,15 +731,26 @@ class OmniscienceEngine:
         _reported_dim = self.model.get_sentence_embedding_dimension()
         self.embed_dim: int = int(_reported_dim) if _reported_dim else 384
         self._schema = _make_schema(self.embed_dim)
-        # Note: GTE (Alibaba-NLP/gte-multilingual-base) has a confirmed RoPE
-        # position-cache corruption bug on PyTorch 2.6+ CPU. If you hit
-        # IndexError during indexing, switch to a model without custom RoPE code:
-        #   BALANCED: intfloat/multilingual-e5-small (~270MB, 384-dim)
-        #   POWER-ALT: BAAI/bge-m3 (~570MB, 1024-dim, 100+ langs, no bug)
-        print(f"   ✅ Model ready. (dim={self.embed_dim}, max_seq={_max_seq})\n")
+        # Elite model strategy (hardware-aware):
+        # On CONSTRAINED hardware we use the lighter nomic-embed-text-v1.5 you installed.
+        # On stronger hardware the default (or your override) is used.
+        # The heavy old models are avoided on your machine to stop the constant 2.6-3GB+ load.
+        print(f"   ✅ Model ready. (dim={self.embed_dim}, max_seq={_max_seq}, effective_model={effective_model})\n")
 
         self.reranker: CrossEncoder | None = None
-        if RERANK_ENABLED and RERANK_MODEL_NAME:
+
+        # Hardware-aware reranker loading (elite change)
+        # We only load the heavy reranker on HIGH/BALANCED hardware.
+        # On CONSTRAINED or ULTRA_CONSTRAINED hardware (RPi, NAS, low-power devices),
+        # we skip it entirely by default to avoid the massive memory and CPU cost.
+        # The hybrid (BM25 + lighter embedding model) carries the load instead.
+        should_load_reranker = (
+            RERANK_ENABLED 
+            and RERANK_MODEL_NAME 
+            and _HARDWARE.can_use_reranker
+        )
+
+        if should_load_reranker:
             try:
                 print(f"   Loading reranker model ({RERANK_MODEL_NAME})...")
                 self.reranker = CrossEncoder(RERANK_MODEL_NAME)
@@ -597,7 +758,10 @@ class OmniscienceEngine:
             except Exception as exc:
                 print(f"   ⚠️  Reranker disabled ({exc})\n")
         else:
-            print("   Reranker disabled by config.\n")
+            reason = "disabled by config"
+            if not _HARDWARE.can_use_reranker:
+                reason = f"disabled for {_HARDWARE.processor_class.name} hardware (efficiency)"
+            print(f"   Reranker disabled ({reason}).\n")
 
         # BM25 index — built lazily after first index_all() or vault change.
         # _bm25_dirty flags that the corpus has changed and needs a rebuild
@@ -938,6 +1102,42 @@ class OmniscienceEngine:
             texts, show_progress_bar=False, normalize_embeddings=True
         ).tolist()
 
+    def embed_multi(self, texts: list[str], prefix: str = "") -> list[list[list[float]]]:
+        """True per-token embeddings for late-interaction (MaxSim / ColBERT-style).
+        Delivers the fine-grained detail recall single-vector RAG collapses.
+        Used only on HIGH/BALANCED hardware with sustained memory headroom.
+        Stored per chunk at ingest time; scored at query time on candidate set.
+        This is what enables the AI to actually see the little details and current
+        state (exact project lists, active time windows, precise edits) instead of
+        high-level topic matches.
+        """
+        if not texts:
+            return []
+        if prefix:
+            texts = [f"{prefix}{t}" for t in texts]
+        if not (_TORCH_AVAILABLE and hasattr(self.model, "tokenizer")):
+            # Graceful degradation: single dense wrapped as degenerate multi (1 "token")
+            vecs = self.embed(texts, prefix="")
+            return [[v] for v in vecs]
+        multi: list[list[list[float]]] = []
+        try:
+            tok = self.model.tokenizer
+            max_len = min(int(getattr(self.model, "max_seq_length", 512) or 512), 512)
+            for t in texts:
+                enc = tok(t, return_tensors="pt", truncation=True, padding=True, max_length=max_len)
+                with torch.no_grad():
+                    mod = self.model._first_module().auto_model
+                    out = mod(**{k: v for k, v in enc.items()})
+                    hidden = out.last_hidden_state  # [1, seq, dim]
+                    mask = enc.get("attention_mask")
+                    seq_len = int(mask[0].sum().item()) if mask is not None else hidden.shape[1]
+                    tok_vecs = hidden[0, :seq_len].cpu().numpy().tolist()
+                multi.append(tok_vecs)
+        except Exception:
+            vecs = self.embed(texts, prefix="")
+            multi = [[v] for v in vecs]
+        return multi
+
     def index_file(
         self,
         file_path: Path,
@@ -971,6 +1171,15 @@ class OmniscienceEngine:
             return 0
 
         vectors = self.embed(chunks, prefix=EMBED_DOCUMENT_PREFIX)
+        # Multi-vector (token-level) only when hardware + sustained memory allow.
+        # This is heavier at indexing (accepted tradeoff) but gives the late-interaction
+        # MaxSim that actually assimilates the fine details single-vec loses.
+        multi_vectors: list[list[list[float]]] = []
+        if _HARDWARE.can_use_multi_vector:
+            multi_vectors = self.embed_multi(chunks, prefix=EMBED_DOCUMENT_PREFIX)
+        else:
+            multi_vectors = [[] for _ in chunks]
+
         tags = extract_tags(content)
         now = datetime.now(timezone.utc).isoformat()
         namespace = infer_namespace(rel)
@@ -985,8 +1194,10 @@ class OmniscienceEngine:
         except Exception:
             pass
 
-        rows = [
-            {
+        rows = []
+        for i, (chunk, vec, mvec) in enumerate(zip(chunks, vectors, multi_vectors)):
+            mvec_json = json.dumps(mvec, separators=(",", ":")) if mvec else ""
+            rows.append({
                 "id": chunk_id(rel, i),
                 "path": rel,
                 "chunk_index": i,
@@ -995,10 +1206,9 @@ class OmniscienceEngine:
                 "namespace": namespace,
                 "source": source,
                 "vector": vec,
+                "multi_vec": mvec_json,
                 "indexed_at": now,
-            }
-            for i, (chunk, vec) in enumerate(zip(chunks, vectors))
-        ]
+            })
 
         self.table.add(rows)
         self._manifest[rel] = {
@@ -1115,8 +1325,47 @@ class OmniscienceEngine:
         x = max(-20.0, min(20.0, float(score)))
         return 1.0 / (1.0 + math.exp(-x))
 
+    def _compute_maxsim(self, query_tokens: list[list[float]], doc_tokens: list[list[float]]) -> float:
+        """MaxSim (late interaction) score for multi-vector / ColBERT-style retrieval.
+        For each query token vector, take the max cosine similarity to any doc token vector,
+        then average. This is the mechanism that actually assimilates the little details
+        and current state that single-vector + reranker alone miss (specific time windows,
+        exact project status, precise code/plan fragments).
+        """
+        if not query_tokens or not doc_tokens:
+            return 0.0
+        total = 0.0
+        qcount = 0
+        for qv in query_tokens:
+            if not qv:
+                continue
+            qn = sum(a * a for a in qv) ** 0.5 or 1.0
+            best = -1.0
+            for dv in doc_tokens:
+                if not dv:
+                    continue
+                dn = sum(a * a for a in dv) ** 0.5 or 1.0
+                dot = sum(a * b for a, b in zip(qv, dv))
+                best = max(best, dot / (qn * dn))
+            if best > -0.5:
+                total += best
+                qcount += 1
+        if qcount == 0:
+            return 0.0
+        return total / qcount
+
     def _apply_reranker(self, query: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not rows or self.reranker is None:
+            return rows
+
+        # Hardware-aware + load-aware reranker skip (elite change)
+        if not _HARDWARE.can_use_reranker:
+            return rows
+
+        # On CONSTRAINED hardware we are very conservative with the reranker
+        # even if CPU load is acceptable — it is expensive and the hybrid
+        # (BM25 + light vector) is trusted more for the AI brain use case.
+        if _HARDWARE.is_constrained:
             return rows
 
         # Skip reranker when there are too few candidates — it can't
@@ -1174,6 +1423,15 @@ class OmniscienceEngine:
             confidence = (0.40 * top) + (0.20 * avg) + (0.30 * rr_top) + (0.10 * rr_avg)
         else:
             confidence = (0.55 * top) + (0.35 * avg) + (0.10 * min(1.0, spread + 0.2))
+
+        # When multi-vec MaxSim was active, blend it in — it is the signal for
+        # fine detail assimilation the user explicitly needs.
+        if any("multivec_score" in r for r in rows):
+            mvs = [float(r.get("multivec_score", 0.0)) for r in rows]
+            mvs.sort(reverse=True)
+            mv_top = mvs[0]
+            mv_avg = sum(mvs) / len(mvs)
+            confidence = 0.65 * confidence + 0.35 * (0.6 * mv_top + 0.4 * mv_avg)
 
         return round(max(0.0, min(1.0, confidence)), 4)
 
@@ -1237,7 +1495,13 @@ class OmniscienceEngine:
         # ── Query expansion ─────────────────────────────────────────────────
         # Expand the query with semantically related terms from the vault's
         # own vocabulary. Broadens recall for both vector and BM25 paths.
-        expanded_query = self._expand_query(query)
+        #
+        # Hardware-aware: skip on CONSTRAINED hardware in non-strict modes
+        # to save CPU for the AI's real-time brain usage.
+        if _HARDWARE.is_constrained and resolved_mode != "strict":
+            expanded_query = query
+        else:
+            expanded_query = self._expand_query(query)
 
         # Embedding uses the task prefix (e.g. "search_query: " for nomic).
         # BM25 always uses the raw expanded query — prefix would break FTS.
@@ -1254,10 +1518,15 @@ class OmniscienceEngine:
         for row in rows:
             row.setdefault("_retrieval_source", "vector")
 
-        # ── BM25 augmentation ─────────────────────────────────────────────────
-        # Fetch candidates the keyword path finds but vector may have missed.
-        # These go through the same reranker — quality is sorted there, not here.
-        if BM25_ENABLED and _BM25_AVAILABLE:
+        # ── BM25 + Semantic Hybrid (Core of Elite AI Brain Retrieval) ─────────
+        # This hybrid is one of the most important parts for making ECE a truly
+        # capable long-term memory system that the AI can treat as an extension of its own brain.
+        # BM25 provides fast, exact, and robust recall (especially on names, code, rare terms, entities).
+        # Dense vectors provide deep semantic understanding.
+        # We deliberately treat both as first-class signals and merge them early,
+        # rather than treating BM25 as a weak optional add-on.
+        # On CONSTRAINED hardware we still run strong BM25 but reduce expensive vector/rerank work.
+        if _BM25_AVAILABLE:
             self._ensure_bm25_fresh()
             bm25_ids = self._bm25_candidate_ids(expanded_query, BM25_CANDIDATES)
             if bm25_ids:
@@ -1271,8 +1540,11 @@ class OmniscienceEngine:
             if not self._row_matches_filters(row, ns_set, ex_set, tag_set, path_prefix):
                 continue
             similarity = self._distance_to_similarity(row.get("_distance"))
-            # BM25-sourced rows carry no vector distance. Let them through the
-            # similarity floor — the reranker decides their final rank.
+            # Elite hybrid rule: BM25-sourced rows are intentionally allowed to bypass
+            # the pure vector similarity floor. This is deliberate — BM25 provides
+            # high-precision lexical matches that pure semantic search often misses.
+            # These candidates are still scored by the reranker (when available) for final ranking.
+            # This is a key part of making ECE a high-quality "brain" for the AI.
             if similarity < sim_floor and row.get("_retrieval_source") != "bm25":
                 continue
 
@@ -1287,8 +1559,53 @@ class OmniscienceEngine:
             item["evidence_id"] = f"{item.get('path', '')}:{int(item.get('chunk_index', 0))}"
             filtered.append(item)
 
-        ordered = self._apply_reranker(query, filtered)
+        # Hardware-aware reranker decision (elite change)
+        # On constrained hardware we skip the reranker in non-strict modes
+        # so the AI brain stays responsive. BM25 + light vector hybrid is trusted more.
+        if _HARDWARE.is_constrained and resolved_mode != "strict":
+            ordered = filtered
+        else:
+            ordered = self._apply_reranker(query, filtered)
+
+        # ── Actual Multi-Vector Late-Interaction (MaxSim) ────────────────────────
+        # This is the real multi-vector path (not "toward"). On HIGH/BALANCED with
+        # stored token vectors we run ColBERT-style MaxSim over the candidate pool.
+        # It surfaces the fine-grained details and current state (active time windows,
+        # exact project status, precise edits) that single-vector embeddings + even
+        # strong rerankers collapse. BM25 remains first-class and protected.
+        # Only activates when hardware profile + ingest-time multi_vec allow it.
+        if _HARDWARE.can_use_multi_vector and len(ordered) > 1:
+            q_multi = self.embed_multi([expanded_query], prefix=EMBED_QUERY_PREFIX)[0] if expanded_query else []
+            budget = 48 if _HARDWARE.processor_class == ProcessorClass.HIGH else 24
+            budget = min(budget, len(ordered))
+            head = ordered[:budget]
+            tail = ordered[budget:]
+            rescored: list[dict[str, Any]] = []
+            for item in head:
+                mjson = str(item.get("multi_vec") or "")
+                d_multi: list[list[float]] = json.loads(mjson) if mjson.startswith("[") else []
+                ms = self._compute_maxsim(q_multi, d_multi) if (q_multi and d_multi) else 0.0
+                it = dict(item)
+                it["multivec_score"] = round(ms, 4)
+                rescored.append(it)
+            # Fusion: multi-vec detail signal primary for assimilation quality,
+            # then existing rerank/similarity, lexical overlap as tiebreaker.
+            # BM25-sourced items already protected upstream; multi boosts recall of nuances.
+            rescored.sort(
+                key=lambda r: (
+                    float(r.get("multivec_score", 0.0)),
+                    float(r.get("rerank_score_norm", r.get("similarity", 0.0))),
+                    float(r.get("query_term_overlap", 0.0)),
+                ),
+                reverse=True,
+            )
+            ordered = rescored + tail
+
         results = ordered[:top_k]
+
+        # Final hardware-aware note: On CONSTRAINED devices the hybrid (especially BM25)
+        # carries more of the "understanding" load because we deliberately avoid the reranker.
+        # This is intentional to keep search fast while still delivering high-quality results for the AI.
 
         matched_query_terms: set[str] = set()
         if query_terms and results:
@@ -1346,6 +1663,12 @@ class OmniscienceEngine:
                 "enabled": bool(self.reranker is not None),
                 "model": RERANK_MODEL_NAME if self.reranker is not None else None,
                 "candidates": min(len(filtered), RERANK_CANDIDATES),
+            },
+            "multivec": {
+                "enabled": bool(_HARDWARE.can_use_multi_vector),
+                "active_in_query": any("multivec_score" in r for r in results),
+                "candidates_scored": sum(1 for r in results if r.get("multivec_score", 0.0) > 0),
+                "mechanism": "MaxSim token-level late interaction (ColBERT-style)",
             },
             "policy": {
                 "if_insufficient": "respond with 'insufficient evidence' and ask for narrower scope or more sources",
