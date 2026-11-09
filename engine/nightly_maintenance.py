@@ -83,7 +83,8 @@ def try_admin_cleanup(state: dict | None) -> bool:
     req = urllib.request.Request(url, data=b"{}", headers=headers, method="POST")
     _log(f"cleanup: request {url}")
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        # 900 s: the cleanup now also compacts the LanceDB table.
+        with urllib.request.urlopen(req, timeout=900) as resp:
             body = resp.read().decode("utf-8", errors="ignore")
             _log(f"cleanup: ok status={resp.status} body={body[:500]}")
             return True
@@ -115,17 +116,19 @@ def purge_cache_tier(vault: Path) -> int:
 
 
 def expire_short_term(vault: Path, ttl_days: int = 30) -> int:
-    """Remove short-term memory files older than ttl_days."""
+    """Move short-term memory files older than ttl_days to Archive/short_expired, so no history is lost."""
     short_dir = vault / "Archive" / "short"
     if not short_dir.exists():
         return 0
     cutoff = time.time() - (ttl_days * 86400)
     removed = 0
+    expired_dir = vault / "Archive" / "short_expired"
+    expired_dir.mkdir(parents=True, exist_ok=True)
     for f in short_dir.glob("*.md"):
         try:
             if f.stat().st_mtime < cutoff:
-                f.unlink()
-                _log(f"short_term_expire: removed {f.name} (>{ttl_days}d old)")
+                f.rename(expired_dir / f.name)
+                _log(f"short_term_expire: archived {f.name} (>{ttl_days}d old)")
                 removed += 1
         except Exception as exc:
             _log(f"short_term_expire: failed {f.name}: {exc}")

@@ -41,7 +41,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, OrderedDict, deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -286,6 +286,39 @@ BM25_CANDIDATES = int(os.getenv("OMNI_BM25_CANDIDATES", "40"))
 BM25_REBUILD_COOLDOWN_SEC = float(os.getenv("OMNI_BM25_REBUILD_COOLDOWN_SEC", "30"))
 # Reciprocal rank fusion constant for merging vector and lexical rankings.
 RRF_K = int(os.getenv("OMNI_RRF_K", "60"))
+# How much each part of the vault is trusted when ranking, by path prefix; the
+# first match wins. Curated notes outrank agent notes, which outrank old chat
+# imports and automated signal logs, so a canonical note is not buried under
+# the 100k+ chat chunks that mention the same words.
+SOURCE_WEIGHTS: list[tuple[str, float]] = [
+    ("core/", 1.0),
+    ("projects/", 1.0),
+    ("knowledge/", 1.0),
+    ("skills/", 0.9),
+    # Claude's folder holds curated notes the standing rules point to (PLAYBOOK);
+    # other agent folders are mostly working files and copies.
+    ("agents/claude/", 1.0),
+    ("agents/", 0.85),
+    # Archive/MEMORY.md and Archive/short/ are live memory; only expired notes
+    # and the retired June vault copy are history.
+    ("archive/short_expired/", 0.7),
+    ("archive/from-", 0.7),
+    ("archive/", 1.0),
+    ("migration/", 0.6),
+]
+SOURCE_WEIGHT_DEFAULT = 0.8
+# Files re-indexed since the last full lexical build are searched from a small
+# side index; past this many files the full index is rebuilt in the background.
+LEXICAL_DELTA_MAX_FILES = int(os.getenv("OMNI_LEXICAL_DELTA_MAX_FILES", "300"))
+LANCE_INDEX_CACHE_MB = int(os.getenv("OMNI_LANCE_INDEX_CACHE_MB", "64"))
+LANCE_METADATA_CACHE_MB = int(os.getenv("OMNI_LANCE_METADATA_CACHE_MB", "64"))
+# Automated signal logs (Agents/<ai>/signals/) are the least trusted source.
+SIGNAL_LOG_WEIGHT = 0.4
+# Weight of the "route to the named section first" ranking in the fusion.
+SECTION_ROUTE_WEIGHT = float(os.getenv("OMNI_SECTION_ROUTE_WEIGHT", "1.0"))
+# At most this many chunks of one file in a result list, so one long note
+# cannot fill every slot.
+MAX_CHUNKS_PER_FILE = int(os.getenv("OMNI_MAX_CHUNKS_PER_FILE", "2"))
 
 # ── Query expansion ───────────────────────────────────────────────────────────
 # Before searching, expand the query with semantically related terms from the
@@ -362,12 +395,45 @@ def _lexical_tokens(text: str) -> list[str]:
     ]
 
 
+def _source_weight(path: str) -> float:
+    p = (path or "").lower()
+    if p.startswith("agents/") and "/signals/" in p:
+        return SIGNAL_LOG_WEIGHT
+    for prefix, weight in SOURCE_WEIGHTS:
+        if p.startswith(prefix):
+            return weight
+    return SOURCE_WEIGHT_DEFAULT
+
+
+def _diverse_top(rows: list[dict[str, Any]], k: int) -> list[dict[str, Any]]:
+    """First k rows in order, skipping exact duplicate text (copies of one note
+    filed under several folders) and chunks past MAX_CHUNKS_PER_FILE per file."""
+    picked: list[dict[str, Any]] = []
+    seen_text: set[str] = set()
+    per_file: dict[str, int] = {}
+    for row in rows:
+        text_key = hashlib.sha1(str(row.get("text", "")).strip().encode("utf-8")).hexdigest()
+        path = str(row.get("path", ""))
+        if text_key in seen_text or per_file.get(path, 0) >= MAX_CHUNKS_PER_FILE:
+            continue
+        seen_text.add(text_key)
+        per_file[path] = per_file.get(path, 0) + 1
+        picked.append(row)
+        if len(picked) >= k:
+            break
+    return picked
+
+
 def _release_free_memory() -> None:
     """Hand freed heap pages back to the OS (glibc only).
 
     Building the lexical index allocates several hundred MB of short-lived
     strings; without this the engine keeps that memory after the build.
     """
+    try:
+        pa.default_memory_pool().release_unused()
+    except AttributeError:
+        pass
     try:
         import ctypes
 
@@ -417,7 +483,7 @@ class _LexicalIndex:
         self.lengths = lengths
         self.avgdl = float(lengths.mean()) if len(lengths) else 1.0
         self.ids = ids
-        self.paths_lower = np.array([p.lower() for p in paths], dtype=str)
+        self.paths_lower = np.array([_fold_accents(p.lower()) for p in paths], dtype=str)
         self.namespaces = np.array([slug(n or "") for n in namespaces], dtype=str)
 
     def allowed_mask(
@@ -437,10 +503,36 @@ class _LexicalIndex:
             mask = keep if mask is None else (mask & keep)
         return mask
 
-    def top_ids(self, tokens: list[str], k: int, mask: np.ndarray | None = None) -> list[str]:
+    def section_mask(self, tokens: list[str]) -> np.ndarray | None:
+        """Chunks whose folder or file name contains a query word: the sections
+        the query names."""
+        mask = None
+        for tok in set(tokens):
+            if len(tok) < 3 or tok.isdigit():
+                continue
+            hit = np.char.find(self.paths_lower, tok) >= 0
+            mask = hit if mask is None else (mask | hit)
+        return mask
+
+    def doc_freq(self, tok: str) -> int:
+        tid = self.vocab.get(tok)
+        return 0 if tid is None else int(self.indptr[tid + 1] - self.indptr[tid])
+
+    def top_scored(
+        self,
+        tokens: list[str],
+        k: int,
+        mask: np.ndarray | None = None,
+        ref: _LexicalIndex | None = None,
+    ) -> list[tuple[str, float]]:
+        """Top-k (chunk id, BM25 score), best first. With `ref`, term rarity and
+        average length come from that (larger) index, so the scores of a small
+        index of recent changes are comparable with the main index."""
         n = len(self.ids)
         if not n or not tokens:
             return []
+        n_stats = n + (len(ref.ids) if ref is not None else 0)
+        avgdl = ref.avgdl if ref is not None else self.avgdl
         scores = np.zeros(n, dtype=np.float32)
         for tok in set(tokens):
             tid = self.vocab.get(tok)
@@ -449,9 +541,9 @@ class _LexicalIndex:
             lo, hi = self.indptr[tid], self.indptr[tid + 1]
             docs = self.docs[lo:hi]
             tf = self.tfs[lo:hi]
-            df = hi - lo
-            idf = math.log(1.0 + (n - df + 0.5) / (df + 0.5))
-            norm = tf + self.K1 * (1.0 - self.B + self.B * self.lengths[docs] / self.avgdl)
+            df = (hi - lo) + (ref.doc_freq(tok) if ref is not None else 0)
+            idf = math.log(1.0 + (n_stats - df + 0.5) / (df + 0.5))
+            norm = tf + self.K1 * (1.0 - self.B + self.B * self.lengths[docs] / avgdl)
             scores[docs] += idf * tf * (self.K1 + 1.0) / norm
         if mask is not None:
             scores[~mask] = 0.0
@@ -459,7 +551,10 @@ class _LexicalIndex:
         if not hits.size:
             return []
         best = hits[np.argsort(-scores[hits], kind="stable")[:k]]
-        return [self.ids[i] for i in best]
+        return [(self.ids[i], float(scores[i])) for i in best]
+
+    def top_ids(self, tokens: list[str], k: int, mask: np.ndarray | None = None) -> list[str]:
+        return [chunk_id for chunk_id, _ in self.top_scored(tokens, k, mask)]
 
 
 def _slug_for_config(value: str) -> str:
@@ -908,6 +1003,13 @@ class OmniscienceEngine:
         self._bm25_dirty: bool = True
         self._bm25_lock = threading.Lock()
         self._bm25_building = False
+        # Changes since the last full lexical build: path -> (seq, [(id, text, namespace)]).
+        # A file that changed is hidden in the main index and searched here instead,
+        # so a new note is findable at once without rebuilding 100k+ chunks.
+        self._lexical_seq = 0
+        self._lexical_gen = 0
+        self._lexical_changes: dict[str, tuple[int, list[tuple[str, str, str]]]] = {}
+        self._lexical_delta: tuple[int, _LexicalIndex | None, set[str]] = (-1, None, set())
 
         # Store safety: per-source rate limit windows and dedup state.
         self._store_rate_window: dict[str, list[float]] = {}
@@ -916,7 +1018,16 @@ class OmniscienceEngine:
         self._vocab_tokens: list[str] = []
         self._vocab_embeddings: Any = None  # numpy array (n_tokens, embed_dim)
 
-        self.db = lancedb.connect(self.db_path)
+        # LanceDB's default caches grew the engine by over 1 GB after a few
+        # searches (measured 2026-11-09); the vault table is small enough that
+        # 64 MB each keeps search time the same.
+        self.db = lancedb.connect(
+            self.db_path,
+            session=lancedb.Session(
+                index_cache_size_bytes=LANCE_INDEX_CACHE_MB << 20,
+                metadata_cache_size_bytes=LANCE_METADATA_CACHE_MB << 20,
+            ),
+        )
         self.table = self._ensure_table()
 
     def _load_manifest(self) -> dict[str, dict[str, Any]]:
@@ -1014,7 +1125,39 @@ class OmniscienceEngine:
 
     def _invalidate_query_cache(self) -> None:
         self._query_cache.clear()
-        self._bm25_dirty = True  # corpus may have changed — rebuild before next search
+
+    def _record_lexical_change(self, rel: str, rows: list[dict[str, Any]]) -> None:
+        with self._bm25_lock:
+            self._lexical_seq += 1
+            self._lexical_gen += 1
+            self._lexical_changes[rel] = (
+                self._lexical_seq,
+                [(str(r["id"]), str(r["text"]), str(r["namespace"])) for r in rows],
+            )
+
+    def _lexical_delta_index(self) -> tuple[_LexicalIndex | None, set[str]]:
+        """Side index over the files changed since the last full build, and the
+        (folded, lowercase) paths to hide in the main index."""
+        with self._bm25_lock:
+            gen = self._lexical_gen
+            changes = dict(self._lexical_changes)
+        cached_gen, cached_index, cached_paths = self._lexical_delta
+        if cached_gen == gen:
+            return cached_index, cached_paths
+        ids: list[str] = []
+        paths: list[str] = []
+        namespaces: list[str] = []
+        texts: list[str] = []
+        for path, (_, rows) in changes.items():
+            for chunk_id_, text, namespace in rows:
+                ids.append(chunk_id_)
+                paths.append(path)
+                namespaces.append(namespace)
+                texts.append(text)
+        index = _LexicalIndex(ids, paths, namespaces, texts) if ids else None
+        hidden = {_fold_accents(p.lower()) for p in changes}
+        self._lexical_delta = (gen, index, hidden)
+        return index, hidden
 
     # ── BM25 hybrid index ──────────────────────────────────────────────────────
 
@@ -1028,6 +1171,8 @@ class OmniscienceEngine:
         if not BM25_ENABLED:
             return
         try:
+            with self._bm25_lock:
+                seq_at_start = self._lexical_seq
             n = self.table.count_rows()
             if not n:
                 return
@@ -1038,8 +1183,14 @@ class OmniscienceEngine:
                 namespaces=[str(x or "") for x in data.column("namespace").to_pylist()],
                 texts=[str(t or "") for t in data.column("text").to_pylist()],
             )
-            self._bm25 = index
-            self._bm25_ids = index.ids
+            with self._bm25_lock:
+                self._bm25 = index
+                self._bm25_ids = index.ids
+                # Changes made after the scan started may be missing from it: keep those.
+                self._lexical_changes = {
+                    p: v for p, v in self._lexical_changes.items() if v[0] > seq_at_start
+                }
+                self._lexical_gen += 1
             # Answers cached before this build were ranked without these chunks.
             self._query_cache = OrderedDict()
             del data
@@ -1066,6 +1217,8 @@ class OmniscienceEngine:
         Searches never wait for a rebuild: they use the previous index until the
         new one is ready, and skip the lexical pass only before the first build.
         """
+        if len(self._lexical_changes) > LEXICAL_DELTA_MAX_FILES:
+            self._bm25_dirty = True
         if not self._bm25_dirty:
             return
         with self._bm25_lock:
@@ -1087,14 +1240,55 @@ class OmniscienceEngine:
         Only chunks that contain at least one query term and pass the namespace
         and path filters are returned.
         """
-        index = self._bm25
-        if index is None:
+        return self._lexical_ranked(
+            _lexical_tokens(query), k, namespaces, exclude_namespaces, path_prefix, section=False
+        )
+
+    def _section_candidate_ids(
+        self,
+        query: str,
+        k: int,
+        namespaces: set[str] | None = None,
+        exclude_namespaces: set[str] | None = None,
+        path_prefix: str | None = None,
+    ) -> list[str]:
+        """Route first, then search: BM25 restricted to the notes whose folder or
+        file name the query names (e.g. "orchard" -> Projects/orchard/)."""
+        return self._lexical_ranked(
+            _lexical_tokens(query), k, namespaces, exclude_namespaces, path_prefix, section=True
+        )
+
+    def _lexical_ranked(
+        self,
+        tokens: list[str],
+        k: int,
+        namespaces: set[str] | None,
+        exclude_namespaces: set[str] | None,
+        path_prefix: str | None,
+        section: bool,
+    ) -> list[str]:
+        """BM25 over the main index (minus files changed since it was built) and
+        the side index of those changes, merged by score."""
+        main = self._bm25
+        if main is None or not tokens:
             return []
-        tokens = _lexical_tokens(query)
-        if not tokens:
-            return []
-        mask = index.allowed_mask(namespaces, exclude_namespaces, path_prefix)
-        return index.top_ids(tokens, k, mask)
+        delta, hidden = self._lexical_delta_index()
+        scored: list[tuple[str, float]] = []
+        for index, is_main in ((main, True), (delta, False)):
+            if index is None:
+                continue
+            mask = index.allowed_mask(namespaces, exclude_namespaces, path_prefix)
+            if section:
+                named = index.section_mask(tokens)
+                if named is None:
+                    continue
+                mask = named if mask is None else (mask & named)
+            if is_main and hidden:
+                visible = ~np.isin(index.paths_lower, sorted(hidden))
+                mask = visible if mask is None else (mask & visible)
+            scored.extend(index.top_scored(tokens, k, mask, ref=None if is_main else main))
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return [chunk_id_ for chunk_id_, _ in scored[:k]]
 
     def _prefilter_sql(
         self,
@@ -1361,6 +1555,7 @@ class OmniscienceEngine:
                 self.table.delete(f"path = '{safe_rel}'")
             except Exception:
                 pass
+            self._record_lexical_change(rel, [])
             self._manifest.pop(rel, None)
             if persist_manifest:
                 self._save_manifest()
@@ -1409,6 +1604,7 @@ class OmniscienceEngine:
             })
 
         self.table.add(rows)
+        self._record_lexical_change(rel, rows)
         self._manifest[rel] = {
             "content_hash": content_hash,
             "chunks": len(chunks),
@@ -1452,6 +1648,22 @@ class OmniscienceEngine:
         self._rebuild_bm25_index()
         self._rebuild_vocab_index()
         self._bm25_dirty = False
+
+    def optimize_storage(self) -> dict[str, Any]:
+        """Compact the table's fragments and drop versions older than a day.
+
+        Every re-indexed file adds a fragment and a table version. Left alone
+        this reached 34k fragments, 65k versions and 29 GB on disk (2026-11-09),
+        which made every scan slow. The vault files are the source of truth; old
+        table versions are not needed.
+        """
+        start = time.time()
+        try:
+            self.table.optimize(cleanup_older_than=timedelta(days=1))
+        except Exception as exc:  # a concurrent write can conflict; next run retries
+            print(f"   ⚠️  Table optimize failed ({exc})")
+            return {"status": "error", "error": str(exc)[:200]}
+        return {"status": "ok", "seconds": round(time.time() - start, 1)}
 
     def _row_matches_filters(
         self,
@@ -1734,6 +1946,13 @@ class OmniscienceEngine:
             )
             for rank, chunk_id in enumerate(bm25_ids):
                 fused_rank[chunk_id] = fused_rank.get(chunk_id, 0.0) + 1.0 / (RRF_K + rank + 1)
+            section_ids = self._section_candidate_ids(
+                expanded_query, BM25_CANDIDATES, ns_set, ex_set, path_prefix
+            )
+            for rank, chunk_id in enumerate(section_ids):
+                fused_rank[chunk_id] = fused_rank.get(chunk_id, 0.0) + SECTION_ROUTE_WEIGHT / (RRF_K + rank + 1)
+            seen_ids = set(bm25_ids)
+            bm25_ids = bm25_ids + [i for i in section_ids if i not in seen_ids]
             if bm25_ids:
                 vec_id_set = {r.get("id") for r in rows if r.get("id")}
                 extra_ids = [i for i in bm25_ids if i not in vec_id_set]
@@ -1762,12 +1981,14 @@ class OmniscienceEngine:
             item["similarity"] = round(similarity, 4)
             item["query_term_overlap"] = round(max(0.0, min(1.0, lexical_overlap)), 4)
             item["evidence_id"] = f"{item.get('path', '')}:{int(item.get('chunk_index', 0))}"
-            item["fused_score"] = round(fused_rank.get(item.get("id"), 0.0), 6)
+            item["source_weight"] = _source_weight(str(item.get("path", "")))
+            item["fused_score"] = round(fused_rank.get(item.get("id"), 0.0) * item["source_weight"], 6)
             filtered.append(item)
 
         # Vector and lexical candidates are merged by reciprocal rank fusion, so an
         # exact name match (BM25) can outrank weaker semantic neighbours instead of
-        # being appended after all of them.
+        # being appended after all of them; each score is scaled by how much its
+        # part of the vault is trusted (SOURCE_WEIGHTS).
         filtered.sort(key=lambda r: r["fused_score"], reverse=True)
 
         # Hardware-aware reranker decision (elite change)
@@ -1812,7 +2033,7 @@ class OmniscienceEngine:
             )
             ordered = rescored + tail
 
-        results = ordered[:top_k]
+        results = _diverse_top(ordered, top_k)
 
         # Final hardware-aware note: On CONSTRAINED devices the hybrid (especially BM25)
         # carries more of the "understanding" load because we deliberately avoid the reranker.
@@ -2358,7 +2579,8 @@ def create_app(engine: OmniscienceEngine) -> FastAPI:
         require_role("admin", authorization)
         _log(_agent_name(authorization, x_agent_name), "/admin/cleanup")
         engine._cleanup_runtime_files()
-        return JSONResponse({"status": "ok", "action": "cleanup"})
+        storage = engine.optimize_storage()
+        return JSONResponse({"status": "ok", "action": "cleanup", "storage": storage})
 
     @app.get("/vault/graph")
     def vault_graph():
