@@ -339,13 +339,44 @@ def should_keep_conversation(conv: Conversation) -> bool:
 
 
 # ── Project / goal extractor ──────────────────────────────────────────────────
+#
+# Company / brand-specific keywords are intentionally NOT hardcoded in this public
+# file. They are loaded at runtime from a local-only file (if present) so that
+# sensitive project names never appear in the public repository.
 
-_PROJECT_PATTERNS = re.compile(
-    r"\b("
-    r"command center|"
-    r"(?:project|app|system|platform|bot|tool|site|service)\s+(?:called|named|for)\s+\w+)\b",
+_BASE_PROJECT_PATTERNS = re.compile(
+    r"\b((?:project|app|system|platform|bot|tool|site|service)\s+(?:called|named|for)\s+\w+)\b",
     re.IGNORECASE,
 )
+
+def _load_local_project_keywords() -> list[str]:
+    """Load additional project keywords from a local (gitignored) file if it exists."""
+    # Check common local locations
+    candidates = [
+        Path.home() / ".omniscience" / "project_keywords.txt",
+        Path(".omniscience") / "project_keywords.txt",
+    ]
+    keywords = []
+    for path in candidates:
+        if path.exists():
+            try:
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        keywords.append(re.escape(line))
+            except Exception:
+                pass
+    return keywords
+
+_local_keywords = _load_local_project_keywords()
+if _local_keywords:
+    _extra = "|".join(_local_keywords)
+    _PROJECT_PATTERNS = re.compile(
+        rf"\b({_extra}|(?:project|app|system|platform|bot|tool|site|service)\s+(?:called|named|for)\s+\w+)\b",
+        re.IGNORECASE,
+    )
+else:
+    _PROJECT_PATTERNS = _BASE_PROJECT_PATTERNS
 
 _GOAL_PATTERNS = re.compile(
     r"\b(goal|objective|aim|target|want to|trying to|plan to|going to|"

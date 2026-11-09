@@ -39,12 +39,14 @@ import os
 import re
 import threading
 import time
-from collections import OrderedDict, deque
+import unicodedata
+from collections import Counter, OrderedDict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import lancedb
+import numpy as np
 import pyarrow as pa
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
@@ -98,7 +100,7 @@ CHUNK_MAX_CHARS = int(os.getenv("OMNI_CHUNK_MAX_CHARS", "1500"))
 CHUNK_MIN_CHARS = int(os.getenv("OMNI_CHUNK_MIN_CHARS", "80"))
 API_PORT = 8765
 API_HOST = "127.0.0.1"
-IGNORED_DIRS = {".lancedb", ".obsidian", ".git", "__pycache__", "venv", ".venv", ".venv-linux", "node_modules", "dist-info", "site-packages", "Command-Center-AI"}
+IGNORED_DIRS = {".lancedb", ".obsidian", ".git", "__pycache__", "venv", ".venv", ".venv-linux", "node_modules", "dist-info", "site-packages", "ECE"}
 RUNTIME_DIR_NAME = ".omniscience"
 INDEX_MANIFEST_FILE = "index_manifest.json"
 QUERY_CACHE_TTL_SEC = int(os.getenv("OMNI_QUERY_CACHE_TTL_SEC", "3600"))
@@ -122,7 +124,8 @@ GROUNDING_MIN_QUERY_TERM_COVERAGE_BALANCED = float(os.getenv("OMNI_MIN_QUERY_TER
 GROUNDING_MIN_QUERY_TERM_COVERAGE_EXPLORATORY = float(
     os.getenv("OMNI_MIN_QUERY_TERM_COVERAGE_EXPLORATORY", "0.00")
 )
-LEXICAL_MIN_TOKEN_LEN = int(os.getenv("OMNI_LEXICAL_MIN_TOKEN_LEN", "4"))
+# 3, not 4: short project names (API, CRM, XYZ) are often the whole point of a query.
+LEXICAL_MIN_TOKEN_LEN = int(os.getenv("OMNI_LEXICAL_MIN_TOKEN_LEN", "3"))
 RERANK_ENABLED = _env_flag("OMNI_RERANK_ENABLED", True)
 # Elite recommendation: Use a much stronger modern reranker when we do load one.
 # bge-reranker-v2-m3 is significantly better than the old MiniLM reranker.
@@ -279,6 +282,10 @@ ENFORCE_ANSWER_CONTRACT_DEFAULT = _env_flag("OMNI_ENFORCE_ANSWER_CONTRACT", True
 # We treat BM25 as a core, always-preferred signal.
 BM25_ENABLED = _env_flag("OMNI_BM25_ENABLED", True)
 BM25_CANDIDATES = int(os.getenv("OMNI_BM25_CANDIDATES", "40"))
+# Seconds to wait before rebuilding the lexical index again while files keep changing.
+BM25_REBUILD_COOLDOWN_SEC = float(os.getenv("OMNI_BM25_REBUILD_COOLDOWN_SEC", "30"))
+# Reciprocal rank fusion constant for merging vector and lexical rankings.
+RRF_K = int(os.getenv("OMNI_RRF_K", "60"))
 
 # ── Query expansion ───────────────────────────────────────────────────────────
 # Before searching, expand the query with semantically related terms from the
@@ -324,7 +331,123 @@ STOPWORDS = {
     "who",
     "will",
     "with",
+    # English words of three letters, now that tokens that short count
+    "all", "any", "but", "can", "did", "does", "get", "had", "has", "have", "her", "his",
+    "its", "not", "our", "out", "she", "they", "you", "your", "about", "into", "than",
+    "then", "there", "these", "those", "were", "would", "should", "could",
+    # Spanish, accents folded (queries are often in Spanish)
+    "que", "los", "las", "del", "por", "con", "una", "uno", "unos", "unas", "para",
+    "como", "mas", "pero", "sus", "les", "este", "esta", "esto", "estos", "estas",
+    "ese", "esa", "eso", "son", "fue", "era", "hay", "muy", "sin", "sobre", "cual",
+    "donde", "cuando", "quien", "porque", "tambien", "entre", "desde", "hasta",
+    "todo", "todos", "toda", "todas", "ser", "estar", "esta", "tiene", "hace", "nos",
+    "ella", "ellos", "mis", "tus", "algo", "cada", "aqui", "asi", "ahora", "dime",
 }
+
+_TOKEN_RE = re.compile(r"\w+")
+
+
+def _fold_accents(text: str) -> str:
+    if text.isascii():
+        return text
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
+def _lexical_tokens(text: str) -> list[str]:
+    """Lowercase, accent-folded word tokens, minus stopwords and very short words."""
+    return [
+        tok
+        for tok in _TOKEN_RE.findall(_fold_accents((text or "").lower()))
+        if len(tok) >= LEXICAL_MIN_TOKEN_LEN and tok not in STOPWORDS
+    ]
+
+
+def _sql_str(value: str) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+class _LexicalIndex:
+    """BM25 over an in-memory inverted index stored as CSR numpy arrays.
+
+    A query touches only the chunks that contain one of its terms, so it costs
+    milliseconds even with 100k+ chunks. Metadata arrays let the namespace and
+    path filters apply before ranking instead of after.
+    """
+
+    K1 = 1.5
+    B = 0.75
+
+    def __init__(self, ids: list[str], paths: list[str], namespaces: list[str], texts: list[str]):
+        from array import array
+
+        vocab: dict[str, int] = {}
+        term_col = array("i")
+        doc_col = array("i")
+        tf_col = array("H")
+        lengths = np.zeros(len(texts), dtype=np.float32)
+        for d, text in enumerate(texts):
+            toks = _lexical_tokens(text)
+            lengths[d] = len(toks)
+            for tok, count in Counter(toks).items():
+                term_col.append(vocab.setdefault(tok, len(vocab)))
+                doc_col.append(d)
+                tf_col.append(min(count, 65535))
+
+        terms = np.frombuffer(term_col, dtype=np.int32)
+        order = np.argsort(terms, kind="stable")
+        self.docs = np.frombuffer(doc_col, dtype=np.int32)[order]
+        self.tfs = np.frombuffer(tf_col, dtype=np.uint16)[order].astype(np.float32)
+        self.indptr = np.zeros(len(vocab) + 1, dtype=np.int64)
+        np.cumsum(np.bincount(terms, minlength=len(vocab)), out=self.indptr[1:])
+        self.vocab = vocab
+        self.lengths = lengths
+        self.avgdl = float(lengths.mean()) if len(lengths) else 1.0
+        self.ids = ids
+        self.paths_lower = np.array([p.lower() for p in paths], dtype=str)
+        self.namespaces = np.array([slug(n or "") for n in namespaces], dtype=str)
+
+    def allowed_mask(
+        self,
+        namespaces: set[str] | None,
+        exclude_namespaces: set[str] | None,
+        path_prefix: str | None,
+    ) -> np.ndarray | None:
+        mask = None
+        if namespaces:
+            mask = np.isin(self.namespaces, sorted(namespaces))
+        if exclude_namespaces:
+            keep = ~np.isin(self.namespaces, sorted(exclude_namespaces))
+            mask = keep if mask is None else (mask & keep)
+        if path_prefix:
+            keep = np.char.startswith(self.paths_lower, path_prefix.lower())
+            mask = keep if mask is None else (mask & keep)
+        return mask
+
+    def top_ids(self, tokens: list[str], k: int, mask: np.ndarray | None = None) -> list[str]:
+        n = len(self.ids)
+        if not n or not tokens:
+            return []
+        scores = np.zeros(n, dtype=np.float32)
+        for tok in set(tokens):
+            tid = self.vocab.get(tok)
+            if tid is None:
+                continue
+            lo, hi = self.indptr[tid], self.indptr[tid + 1]
+            docs = self.docs[lo:hi]
+            tf = self.tfs[lo:hi]
+            df = hi - lo
+            idf = math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+            norm = tf + self.K1 * (1.0 - self.B + self.B * self.lengths[docs] / self.avgdl)
+            scores[docs] += idf * tf * (self.K1 + 1.0) / norm
+        if mask is not None:
+            scores[~mask] = 0.0
+        hits = np.flatnonzero(scores)
+        if not hits.size:
+            return []
+        best = hits[np.argsort(-scores[hits], kind="stable")[:k]]
+        return [self.ids[i] for i in best]
+
+
 def _slug_for_config(value: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", value.strip().lower())
     return cleaned.strip("_") or "default"
@@ -728,7 +851,7 @@ class OmniscienceEngine:
         self.model.max_seq_length = _max_seq
         # Detect actual output dimension — use the model's own method, not encode(),
         # to avoid any CPU-inference bugs during the cold-start probe.
-        _reported_dim = self.model.get_sentence_embedding_dimension()
+        _reported_dim = self.model.get_embedding_dimension()
         self.embed_dim: int = int(_reported_dim) if _reported_dim else 384
         self._schema = _make_schema(self.embed_dim)
         # Elite model strategy (hardware-aware):
@@ -766,9 +889,11 @@ class OmniscienceEngine:
         # BM25 index — built lazily after first index_all() or vault change.
         # _bm25_dirty flags that the corpus has changed and needs a rebuild
         # before the next search. This avoids rebuilding on every file event.
-        self._bm25: Any = None
+        self._bm25: _LexicalIndex | None = None
         self._bm25_ids: list[str] = []
         self._bm25_dirty: bool = True
+        self._bm25_lock = threading.Lock()
+        self._bm25_building = False
 
         # Store safety: per-source rate limit windows and dedup state.
         self._store_rate_window: dict[str, list[float]] = {}
@@ -853,22 +978,25 @@ class OmniscienceEngine:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _query_cache_get(self, key: str) -> dict[str, Any] | None:
+        # Local reference: the lexical index rebuild swaps in a fresh dict.
+        cache = self._query_cache
         now = time.time()
-        hit = self._query_cache.get(key)
+        hit = cache.get(key)
         if hit is None:
             return None
         ts, payload = hit
         if (now - ts) > QUERY_CACHE_TTL_SEC:
-            self._query_cache.pop(key, None)
+            cache.pop(key, None)
             return None
-        self._query_cache.move_to_end(key)
+        cache.move_to_end(key)
         return payload
 
     def _query_cache_set(self, key: str, payload: dict[str, Any]) -> None:
-        self._query_cache[key] = (time.time(), payload)
-        self._query_cache.move_to_end(key)
-        while len(self._query_cache) > QUERY_CACHE_MAX_ITEMS:
-            self._query_cache.popitem(last=False)
+        cache = self._query_cache
+        cache[key] = (time.time(), payload)
+        cache.move_to_end(key)
+        while len(cache) > QUERY_CACHE_MAX_ITEMS:
+            cache.popitem(last=False)
 
     def _invalidate_query_cache(self) -> None:
         self._query_cache.clear()
@@ -877,48 +1005,98 @@ class OmniscienceEngine:
     # ── BM25 hybrid index ──────────────────────────────────────────────────────
 
     def _rebuild_bm25_index(self) -> None:
-        """Build a BM25 index from all chunks currently in LanceDB.
+        """Build the lexical (BM25) index from all chunks currently in LanceDB.
 
-        Called lazily before the first search after any vault change. For
-        personal vaults (~hundreds to low thousands of chunks) this takes
-        under a second. The index lives in memory only — nothing written to disk.
+        Reads only the columns it needs. The new index replaces the old one in a
+        single assignment, so searches running meanwhile keep the previous one.
+        The index lives in memory only — nothing written to disk.
         """
-        if not BM25_ENABLED or not _BM25_AVAILABLE:
+        if not BM25_ENABLED:
             return
         try:
-            df = self.table.to_pandas()[["id", "text"]]
-            if df.empty:
+            n = self.table.count_rows()
+            if not n:
                 return
-            corpus = [list(self._tokenize_for_overlap(str(t))) for t in df["text"]]
-            self._bm25_ids = df["id"].tolist()
-            self._bm25 = _BM25Okapi(corpus)
+            data = self.table.search().select(["id", "path", "namespace", "text"]).limit(n).to_arrow()
+            index = _LexicalIndex(
+                ids=data.column("id").to_pylist(),
+                paths=[str(p or "") for p in data.column("path").to_pylist()],
+                namespaces=[str(x or "") for x in data.column("namespace").to_pylist()],
+                texts=[str(t or "") for t in data.column("text").to_pylist()],
+            )
+            self._bm25 = index
+            self._bm25_ids = index.ids
+            # Answers cached before this build were ranked without these chunks.
+            self._query_cache = OrderedDict()
         except Exception as exc:
             print(f"   ⚠️  BM25 index build failed ({exc})")
-            self._bm25 = None
-            self._bm25_ids = []
+
+    def _bm25_rebuild_worker(self) -> None:
+        try:
+            while True:
+                self._bm25_dirty = False
+                self._rebuild_bm25_index()
+                self._rebuild_vocab_index()
+                if not self._bm25_dirty:
+                    break
+                time.sleep(BM25_REBUILD_COOLDOWN_SEC)
+        finally:
+            with self._bm25_lock:
+                self._bm25_building = False
 
     def _ensure_bm25_fresh(self) -> None:
-        """Rebuild BM25 + vocab indexes if the corpus has changed since last build."""
-        if self._bm25_dirty:
-            self._rebuild_bm25_index()
-            self._rebuild_vocab_index()
-            self._bm25_dirty = False
+        """Rebuild BM25 + vocab indexes in the background if the corpus changed.
 
-    def _bm25_candidate_ids(self, query: str, k: int) -> list[str]:
-        """Return chunk IDs of the top-k BM25 matches for query.
-
-        Only returns IDs with a BM25 score above zero — chunks with no
-        query term overlap are excluded regardless of k.
+        Searches never wait for a rebuild: they use the previous index until the
+        new one is ready, and skip the lexical pass only before the first build.
         """
-        if self._bm25 is None or not self._bm25_ids:
+        if not self._bm25_dirty:
+            return
+        with self._bm25_lock:
+            if self._bm25_building:
+                return
+            self._bm25_building = True
+        threading.Thread(target=self._bm25_rebuild_worker, daemon=True).start()
+
+    def _bm25_candidate_ids(
+        self,
+        query: str,
+        k: int,
+        namespaces: set[str] | None = None,
+        exclude_namespaces: set[str] | None = None,
+        path_prefix: str | None = None,
+    ) -> list[str]:
+        """Return chunk IDs of the top-k BM25 matches for query, best first.
+
+        Only chunks that contain at least one query term and pass the namespace
+        and path filters are returned.
+        """
+        index = self._bm25
+        if index is None:
             return []
-        tokens = list(self._tokenize_for_overlap(query))
+        tokens = _lexical_tokens(query)
         if not tokens:
             return []
-        scores = self._bm25.get_scores(tokens)
-        top_k = min(k, len(scores))
-        ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:top_k]
-        return [self._bm25_ids[i] for i in ranked if scores[i] > 0]
+        mask = index.allowed_mask(namespaces, exclude_namespaces, path_prefix)
+        return index.top_ids(tokens, k, mask)
+
+    def _prefilter_sql(
+        self,
+        namespaces: set[str] | None,
+        exclude_namespaces: set[str] | None,
+        path_prefix: str | None,
+    ) -> str | None:
+        """SQL filter applied before the vector search, so a narrow filter
+        cannot come back empty just because its matches ranked below the top-k."""
+        clauses = []
+        if namespaces:
+            clauses.append(f"namespace IN ({', '.join(_sql_str(x) for x in sorted(namespaces))})")
+        if exclude_namespaces:
+            listed = ", ".join(_sql_str(x) for x in sorted(exclude_namespaces))
+            clauses.append(f"(namespace IS NULL OR namespace NOT IN ({listed}))")
+        if path_prefix:
+            clauses.append(f"lower(path) LIKE {_sql_str(path_prefix.lower() + '%')}")
+        return " AND ".join(clauses) or None
 
     def _fetch_by_ids(self, ids: list[str]) -> list[dict[str, Any]]:
         """Fetch rows from LanceDB by chunk ID.
@@ -930,10 +1108,14 @@ class OmniscienceEngine:
         if not ids:
             return []
         try:
-            id_set = set(ids)
             cols = ["id", "path", "chunk_index", "text", "tags", "namespace", "source", "indexed_at"]
-            df = self.table.to_pandas()[cols]
-            rows = df[df["id"].isin(id_set)].to_dict("records")
+            rows = (
+                self.table.search()
+                .where(f"id IN ({', '.join(_sql_str(i) for i in ids)})")
+                .select(cols)
+                .limit(len(ids))
+                .to_list()
+            )
             for row in rows:
                 row["_distance"] = None       # no vector distance — BM25-sourced
                 row["_retrieval_source"] = "bm25"
@@ -1306,11 +1488,7 @@ class OmniscienceEngine:
             return 0.0
 
     def _tokenize_for_overlap(self, text: str) -> set[str]:
-        return {
-            tok
-            for tok in re.findall(r"[a-zA-Z0-9_]+", (text or "").lower())
-            if len(tok) >= LEXICAL_MIN_TOKEN_LEN and tok not in STOPWORDS
-        }
+        return set(_lexical_tokens(text))
 
     def _resolve_min_query_term_coverage(self, mode: str) -> float:
         if mode == "strict":
@@ -1508,15 +1686,22 @@ class OmniscienceEngine:
         vec = self.embed([expanded_query], prefix=EMBED_QUERY_PREFIX)[0]
         fetch_k = max(top_k * 8, 20)
 
+        vector_query = self.table.search(vec).metric("cosine")
+        prefilter = self._prefilter_sql(ns_set, ex_set, path_prefix)
+        if prefilter:
+            vector_query = vector_query.where(prefilter, prefilter=True)
         rows = (
-            self.table.search(vec)
-            .metric("cosine")
+            vector_query
             .limit(fetch_k)
             .select(["id", "path", "chunk_index", "text", "tags", "namespace", "source", "indexed_at", "_distance"])
             .to_list()
         )
         for row in rows:
             row.setdefault("_retrieval_source", "vector")
+        fused_rank: dict[str, float] = {}
+        for rank, row in enumerate(rows):
+            if row.get("id"):
+                fused_rank[row["id"]] = 1.0 / (RRF_K + rank + 1)
 
         # ── BM25 + Semantic Hybrid (Core of Elite AI Brain Retrieval) ─────────
         # This hybrid is one of the most important parts for making ECE a truly
@@ -1526,9 +1711,13 @@ class OmniscienceEngine:
         # We deliberately treat both as first-class signals and merge them early,
         # rather than treating BM25 as a weak optional add-on.
         # On CONSTRAINED hardware we still run strong BM25 but reduce expensive vector/rerank work.
-        if _BM25_AVAILABLE:
+        if BM25_ENABLED:
             self._ensure_bm25_fresh()
-            bm25_ids = self._bm25_candidate_ids(expanded_query, BM25_CANDIDATES)
+            bm25_ids = self._bm25_candidate_ids(
+                expanded_query, BM25_CANDIDATES, ns_set, ex_set, path_prefix
+            )
+            for rank, chunk_id in enumerate(bm25_ids):
+                fused_rank[chunk_id] = fused_rank.get(chunk_id, 0.0) + 1.0 / (RRF_K + rank + 1)
             if bm25_ids:
                 vec_id_set = {r.get("id") for r in rows if r.get("id")}
                 extra_ids = [i for i in bm25_ids if i not in vec_id_set]
@@ -1557,7 +1746,13 @@ class OmniscienceEngine:
             item["similarity"] = round(similarity, 4)
             item["query_term_overlap"] = round(max(0.0, min(1.0, lexical_overlap)), 4)
             item["evidence_id"] = f"{item.get('path', '')}:{int(item.get('chunk_index', 0))}"
+            item["fused_score"] = round(fused_rank.get(item.get("id"), 0.0), 6)
             filtered.append(item)
+
+        # Vector and lexical candidates are merged by reciprocal rank fusion, so an
+        # exact name match (BM25) can outrank weaker semantic neighbours instead of
+        # being appended after all of them.
+        filtered.sort(key=lambda r: r["fused_score"], reverse=True)
 
         # Hardware-aware reranker decision (elite change)
         # On constrained hardware we skip the reranker in non-strict modes
@@ -1633,7 +1828,11 @@ class OmniscienceEngine:
             reason = "only one supporting chunk found"
 
         allow_answer = verdict == "grounded"
-        if (require_grounded or contract_enforced) and not allow_answer:
+        # The contract is reported to the caller (answer_contract below); results are
+        # withheld only when the caller explicitly requires grounded evidence. An
+        # empty answer hides the closest evidence the vault has, which is worse for
+        # the AI than seeing it labelled as weak.
+        if require_grounded and not allow_answer:
             results = []
 
         grounding = {
@@ -1677,7 +1876,8 @@ class OmniscienceEngine:
         }
 
         payload = {"results": results, "grounding": grounding}
-        self._query_cache_set(qkey, payload)
+        if results:  # an empty answer is not worth repeating for an hour
+            self._query_cache_set(qkey, payload)
         self._cleanup_counter += 1
         if self._cleanup_counter >= 50:
             self._cleanup_counter = 0
@@ -1832,7 +2032,7 @@ class OmniscienceEngine:
             "reranker_enabled": bool(self.reranker is not None),
             "reranker_model": RERANK_MODEL_NAME if self.reranker is not None else None,
             "rerank_candidates": RERANK_CANDIDATES,
-            "bm25_enabled": BM25_ENABLED and _BM25_AVAILABLE,
+            "bm25_enabled": BM25_ENABLED,
             "bm25_corpus_size": len(self._bm25_ids),
             "trusted_namespaces": sorted(TRUSTED_NAMESPACES),
             "low_trust_namespaces": sorted(LOW_TRUST_NAMESPACES),
@@ -2320,6 +2520,8 @@ def main():
                 daemon=True,
             )
             uvicorn_thread.start()
+            # The watcher only sees changes from now on: catch up on anything written while the engine was down.
+            threading.Thread(target=engine.index_all, daemon=True).start()
             while True:
                 time.sleep(3)
                 watcher.flush()

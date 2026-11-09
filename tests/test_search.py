@@ -133,7 +133,7 @@ class TestResultQuality:
                 assert field in r, f"Missing field '{field}' in result"
 
     def test_similarity_scores_ordered(self, engine_instance):
-        """Results should be ordered by relevance (similarity or rerank score)."""
+        """Results should be ordered by relevance (rerank score, else the fused vector + BM25 score)."""
         payload = engine_instance.search_with_grounding(
             query="search architecture",
             top_k=5,
@@ -144,5 +144,5 @@ class TestResultQuality:
             if "rerank_score_norm" in results[0]:
                 scores = [r.get("rerank_score_norm", 0) for r in results]
             else:
-                scores = [r.get("similarity", 0) for r in results]
+                scores = [r.get("fused_score", 0) for r in results]
             assert scores == sorted(scores, reverse=True), "Results should be ordered by score"

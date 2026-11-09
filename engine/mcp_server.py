@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Command Center AI — MCP Server
+ECE — MCP Server
 Exposes your vault as an MCP (Model Context Protocol) server.
 
 Any MCP-compatible AI (Claude Desktop, Claude Code, Cursor, Zed, etc.)
@@ -30,11 +30,11 @@ The AI never decides the tier — the engine's classifier does.
   ~/.claude/settings.json:
   {
     "mcpServers": {
-      "command-center": {
+      "ece": {
         "command": "/path/to/.venv/bin/python",
-        "args": ["/path/to/Command-Center-AI/engine/mcp_server.py"],
+        "args": ["/path/to/ECE/engine/mcp_server.py"],
         "env": {
-          "OMNI_VAULT_PATH": "/path/to/Command-Center-AI/vault",
+          "OMNI_VAULT_PATH": "/path/to/ECE/vault",
           "OMNI_ENGINE_URL": "http://127.0.0.1:8765"
         }
       }
@@ -46,7 +46,7 @@ The AI never decides the tier — the engine's classifier does.
   ~/.claude/settings.json:
   {
     "mcpServers": {
-      "command-center": {
+      "ece": {
         "url": "http://YOUR_NAS_IP:8766/mcp",
         "headers": { "Authorization": "Bearer YOUR_MCP_KEY" }
       }
@@ -100,7 +100,7 @@ from context_state import (
 # ─── Config ───────────────────────────────────────────────────────────────────
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_NAME = "command-center"
+SERVER_NAME = "ece"
 from __version__ import __version__ as SERVER_VERSION
 
 ENGINE_URL = os.environ.get("OMNI_ENGINE_URL", "http://127.0.0.1:8765")
@@ -211,7 +211,7 @@ TOOLS = [
             "Parse an AI provider export and write a full project history analysis "
             "to vault/Migration/. Supports ChatGPT, Claude, and Gemini exports. "
             "Output is gitignored — your data stays local. "
-            "Use this when migrating from another AI provider into Command Center."
+            "Use this when migrating from another AI provider into ECE."
         ),
         "inputSchema": {
             "type": "object",
@@ -237,7 +237,7 @@ TOOLS = [
     {
         "name": "list_skills",
         "description": (
-            "List the cross-AI skill catalog aggregated by Command Center. "
+            "List the cross-AI skill catalog aggregated by ECE. "
             "This includes native vault skills plus external libraries such as ~/.claude/skills."
         ),
         "inputSchema": {
@@ -332,7 +332,7 @@ TOOLS = [
     {
         "name": "register_agent",
         "description": (
-            "Register this agent in the Command Center network. "
+            "Register this agent in the ECE network. "
             "Creates a private vault namespace for the agent and saves its identity to the registry. "
             "Call this once per agent on first connection. Subsequent calls update last_seen."
         ),
@@ -349,7 +349,7 @@ TOOLS = [
     },
     {
         "name": "list_agents",
-        "description": "List all agents registered in the Command Center network with their last_seen timestamp and host.",
+        "description": "List all agents registered in the ECE network with their last_seen timestamp and host.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -372,7 +372,7 @@ TOOLS = [
     {
         "name": "bootstrap_agent",
         "description": (
-            "Generate a Command Center startup packet for an AI agent. "
+            "Generate a ECE startup packet for an AI agent. "
             "Returns the core resources to load, the first search to run, the active working set, "
             "and the skills to read. Use this at startup and after compaction."
         ),
@@ -606,7 +606,7 @@ def _write_registry(data: dict) -> None:
         import yaml
         _REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
         _REGISTRY_PATH.write_text(
-            "# Command Center Agent Registry — auto-managed, do not edit by hand\n"
+            "# ECE Agent Registry — auto-managed, do not edit by hand\n"
             + yaml.dump(data, default_flow_style=False, allow_unicode=True),
             encoding="utf-8",
         )
@@ -770,7 +770,11 @@ def _discover_skills() -> list[SkillRecord]:
                 )
             )
 
-    return records
+    # Runtime folders hold synced copies of vault skills: list each skill once, from the vault when it has one.
+    records.sort(key=lambda r: r.source != "vault")
+    seen: set[str] = set()
+    unique = [r for r in records if not (r.skill_id.split(":", 1)[1] in seen or seen.add(r.skill_id.split(":", 1)[1]))]
+    return unique
 
 
 def _find_skill(skill_id: str = "", name: str = "", source: str = "") -> SkillRecord | None:
@@ -863,7 +867,7 @@ async def _engine_search(
     ns = namespaces or ([namespace] if namespace else None)
     if ns:
         payload["namespaces"] = ns
-    async with httpx.AsyncClient(timeout=10) as client:
+    async with httpx.AsyncClient(timeout=45) as client:
         resp = await client.post(f"{ENGINE_URL}/search", json=payload, headers=_headers())
         resp.raise_for_status()
         return resp.json()
@@ -918,16 +922,16 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
     if name == "search_memory":
         try:
             # When agent_id is provided, search both the shared vault and the
-            # agent's private namespace. The agent sees everything it's allowed
-            # to see — shared global memory plus its own private context.
+            # agent's private namespace. Without a namespace filter the shared
+            # search already covers agent namespaces, so only a namespace-scoped
+            # search needs the private one added.
             agent_id = arguments.get("agent_id", "").strip()
             namespace = arguments.get("namespace")
             namespaces = None
-            if agent_id:
-                private_ns = f"agent_{agent_id.lower().replace(' ', '_')}"
-                namespaces = [private_ns] if not namespace else [namespace, private_ns]
-            elif namespace:
+            if namespace:
                 namespaces = [namespace]
+                if agent_id:
+                    namespaces.append(f"agent_{agent_id.lower().replace(' ', '_')}")
 
             result = await _engine_search(
                 query=arguments["query"],
@@ -938,12 +942,22 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             if not results:
                 return "No relevant context found in vault."
             parts = []
+            grounding = result.get("grounding", {})
+            if grounding.get("verdict", "grounded") != "grounded":
+                parts.append(
+                    f"Weak match ({grounding.get('verdict')}: {grounding.get('reason')}). "
+                    "These are the closest notes; check them before relying on them."
+                )
             for i, r in enumerate(results, 1):
-                score = r.get("score", 0)
-                source = r.get("source", "unknown")
+                score = r.get("similarity", r.get("score", 0))
+                source = r.get("path") or r.get("source", "unknown")
                 text = r.get("text", "").strip()
-                parts.append(f"**[{i}] {source}** (score: {score:.2f})\n{text}")
+                parts.append(f"**[{i}] {source}** (similarity: {score:.2f})\n{text}")
             return "\n\n---\n\n".join(parts)
+        except httpx.TimeoutException:
+            return f"Search timed out at {ENGINE_URL}. The engine is up but busy; try again."
+        except httpx.HTTPStatusError as e:
+            return f"Engine at {ENGINE_URL} returned an error: {e.response.status_code} {e.response.text[:200]}"
         except Exception as e:
             return (
                 f"Engine not reachable at {ENGINE_URL}.\n"
@@ -1320,7 +1334,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             )
 
         return (
-            f"# Command Center Bootstrap\n\n"
+            f"# ECE Bootstrap\n\n"
             f"agent: {agent}\n"
             f"agent_id: {agent_id or 'shared'}\n"
             f"reason: {reason}\n"
@@ -1588,7 +1602,7 @@ async def run_http(port: int) -> None:
 
     Why this exists:
       stdio requires the MCP server to run on the same machine as the AI client.
-      HTTP lets one Command Center instance serve every machine on your network.
+      HTTP lets one ECE instance serve every machine on your network.
       One vault. One memory. Accessible from laptop, desktop, and agents alike.
     """
     if not _HTTP_TRANSPORT_AVAILABLE:
@@ -1599,7 +1613,7 @@ async def run_http(port: int) -> None:
         )
         sys.exit(1)
 
-    app = FastAPI(title="Command Center MCP", version=SERVER_VERSION)
+    app = FastAPI(title="ECE MCP", version=SERVER_VERSION)
 
     def _verify_auth(authorization: str | None) -> None:
         """Enforce Bearer token when OMNI_MCP_KEY is set. Open mode if not set."""
@@ -1627,20 +1641,20 @@ async def run_http(port: int) -> None:
     async def health() -> JSONResponse:
         return JSONResponse({"status": "ok", "server": SERVER_NAME, "version": SERVER_VERSION})
 
-    print(f"Command Center MCP — HTTP transport")
+    print(f"ECE MCP — HTTP transport")
     print(f"Listening on http://0.0.0.0:{port}/mcp")
     print(f"Auth: {'enabled (OMNI_MCP_KEY set)' if MCP_KEY else 'OPEN — set OMNI_MCP_KEY to secure'}")
     print(f"Vault: {VAULT_PATH}")
     print(f"Engine: {ENGINE_URL}")
 
-    config = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning")
+    config = uvicorn.Config(app, host=os.environ.get("OMNI_MCP_HOST", "0.0.0.0"), port=port, log_level="warning")
     server = uvicorn.Server(config)
     await server.serve()
 
 # ─── Entry Point ──────────────────────────────────────────────────────────────
 
 async def main() -> None:
-    parser = argparse.ArgumentParser(description="Command Center MCP Server")
+    parser = argparse.ArgumentParser(description="ECE MCP Server")
     parser.add_argument(
         "--transport",
         choices=["stdio", "http"],
