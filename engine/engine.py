@@ -362,6 +362,20 @@ def _lexical_tokens(text: str) -> list[str]:
     ]
 
 
+def _release_free_memory() -> None:
+    """Hand freed heap pages back to the OS (glibc only).
+
+    Building the lexical index allocates several hundred MB of short-lived
+    strings; without this the engine keeps that memory after the build.
+    """
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def _sql_str(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -1028,6 +1042,8 @@ class OmniscienceEngine:
             self._bm25_ids = index.ids
             # Answers cached before this build were ranked without these chunks.
             self._query_cache = OrderedDict()
+            del data
+            _release_free_memory()
         except Exception as exc:
             print(f"   ⚠️  BM25 index build failed ({exc})")
 
