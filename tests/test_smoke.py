@@ -116,3 +116,19 @@ class TestFullPipeline:
         assert result2["status"] in ("captured", "duplicate_skipped", "rate_limited"), (
             f"Second store should be captured, deduped, or rate-limited, got: {result2}"
         )
+
+    def test_deleted_file_leaves_the_index(self, engine_instance, temp_vault):
+        note = temp_vault / "Knowledge" / "zz-temporary-quokka.md"
+        note.write_text(
+            "---\ntype: knowledge\n---\n\n# Quokka ledger\n\n"
+            + "The quokka ledger tracks marsupial sightings on Rottnest Island, "
+            "with counts, dates and the observer for each entry. " * 4
+        )
+        engine_instance.index_file(note)
+        assert engine_instance.table.count_rows("path = 'Knowledge/zz-temporary-quokka.md'") > 0
+
+        note.unlink()
+        assert engine_instance.prune_missing() == 1
+        assert engine_instance.table.count_rows("path = 'Knowledge/zz-temporary-quokka.md'") == 0
+        hits = engine_instance.search("quokka ledger marsupial sightings", top_k=5)
+        assert all(h["path"] != "Knowledge/zz-temporary-quokka.md" for h in hits)

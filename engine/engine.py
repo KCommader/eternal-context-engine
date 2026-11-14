@@ -1624,6 +1624,7 @@ class OmniscienceEngine:
         total = 0
         print(f"🔍 Indexing {len(files)} files...\n")
         self._prune_manifest()
+        self.prune_missing()
         throttle_sec = REINDEX_THROTTLE_MS / 1000.0
         for file_path in files:
             total += self.index_file(
@@ -1648,6 +1649,35 @@ class OmniscienceEngine:
         self._rebuild_bm25_index()
         self._rebuild_vocab_index()
         self._bm25_dirty = False
+
+    def remove_file(self, rel: str) -> None:
+        """Drop a deleted or moved-away vault file from the table and indexes."""
+        safe_rel = rel.replace("'", "''")
+        try:
+            self.table.delete(f"path = '{safe_rel}'")
+        except Exception:
+            pass
+        self._record_lexical_change(rel, [])
+        self._manifest.pop(rel, None)
+        self._save_manifest()
+        self._invalidate_query_cache()
+
+    def prune_missing(self) -> int:
+        """Remove rows whose file no longer exists in the vault. Returns the
+        number of files pruned."""
+        try:
+            n = self.table.count_rows()
+            data = self.table.search().select(["path"]).limit(max(n, 1)).to_arrow()
+            paths = {str(p) for p in data.column("path").to_pylist() if p}
+        except Exception as exc:
+            print(f"   ⚠️  Prune scan failed ({exc})")
+            return 0
+        missing = sorted(p for p in paths if not (self.vault / p).exists())
+        for rel in missing:
+            self.remove_file(rel)
+        if missing:
+            print(f"   🧹 Pruned {len(missing)} deleted files from the index")
+        return len(missing)
 
     def optimize_storage(self) -> dict[str, Any]:
         """Compact the table's fragments and drop versions older than a day.
@@ -2327,12 +2357,28 @@ class VaultWatcher(FileSystemEventHandler):
         if not event.is_directory and self._relevant(event.src_path):
             self._pending.add(event.src_path)
 
+    def on_deleted(self, event):
+        if not event.is_directory and self._relevant(event.src_path):
+            self._pending.add(event.src_path)
+
+    def on_moved(self, event):
+        if event.is_directory:
+            return
+        if self._relevant(event.src_path):
+            self._pending.add(event.src_path)
+        if self._relevant(event.dest_path):
+            self._pending.add(event.dest_path)
+
     def flush(self):
         if not self._pending:
             return
         for path in list(self._pending):
             try:
-                self.engine.index_file(Path(path))
+                p = Path(path)
+                if not p.exists():
+                    self.engine.remove_file(str(p.relative_to(self.engine.vault)))
+                    continue
+                self.engine.index_file(p)
             except Exception as exc:
                 print(f"⚠️  {path}: {exc}")
 
@@ -2579,8 +2625,9 @@ def create_app(engine: OmniscienceEngine) -> FastAPI:
         require_role("admin", authorization)
         _log(_agent_name(authorization, x_agent_name), "/admin/cleanup")
         engine._cleanup_runtime_files()
+        pruned = engine.prune_missing()
         storage = engine.optimize_storage()
-        return JSONResponse({"status": "ok", "action": "cleanup", "storage": storage})
+        return JSONResponse({"status": "ok", "action": "cleanup", "pruned_files": pruned, "storage": storage})
 
     @app.get("/vault/graph")
     def vault_graph():
