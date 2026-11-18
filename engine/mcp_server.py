@@ -684,6 +684,15 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
         line = lines[i]
         if line.strip() == "---":
             body = "\n".join(lines[i + 1:]).lstrip()
+            # Real YAML first, so folded values like `description: >` (the
+            # standard SKILL.md style) come through; line split as fallback.
+            try:
+                import yaml
+                parsed = yaml.safe_load("\n".join(lines[1:i]))
+                if isinstance(parsed, dict):
+                    return {str(k): str(v).strip() for k, v in parsed.items() if v is not None}, body
+            except Exception:
+                pass
             return metadata, body
         if ":" not in line:
             continue
@@ -1449,7 +1458,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
 
     elif name == "sync_skills":
         try:
-            from engine.skill_adapter import sync_skills, import_from_runtimes, ADAPTERS
+            from skill_adapter import sync_skills, import_from_runtimes, ADAPTERS
             runtimes_arg = arguments.get("runtimes") or []
             runtimes = [r for r in runtimes_arg if r in ADAPTERS] or None
             dry_run = bool(arguments.get("dry_run", False))
