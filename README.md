@@ -91,11 +91,11 @@ In development since late 2025. The history of this repository starts with the f
 
 ## Contents
 
-**Start:** [Quick start](#quick-start) · [Using ECE day to day](#using-ece-day-to-day) · [Connect your AI](#connect-your-ai) · [Obsidian](#obsidian)
+**Start:** [Quick start](#quick-start) · [Using ECE day to day](#using-ece-day-to-day) · [Commands](#commands) · [Connect your AI](#connect-your-ai) · [Which embedding model to use](#embedding-models) · [Obsidian](#obsidian)
 
-**Understand:** [Surviving compaction](#surviving-compaction) · [The vault](#the-vault) · [Memory tiers](#memory-tiers) · [How search works](#how-search-works) · [Embedding models](#embedding-models) · [Privacy and security](#privacy-and-security) · [How it is built](#how-it-is-built)
+**Understand:** [Surviving compaction](#surviving-compaction) · [The vault](#the-vault) · [Memory tiers](#memory-tiers) · [How search works](#how-search-works) · [Privacy and security](#privacy-and-security) · [How it is built](#how-it-is-built)
 
-**Look up:** [What the AI can do](#what-the-ai-can-do) · [Commands](#commands) · [Settings](#settings) · [Skills](#skills) · [Import old chats](#import-old-chats) · [REST API](#rest-api) · [Run it all the time](#run-it-all-the-time) · [Moving to a new computer](#moving-to-a-new-computer) · [Tests](#tests) · [License](#license)
+**Look up:** [What the AI can do](#what-the-ai-can-do) · [Settings](#settings) · [Skills](#skills) · [Import old chats](#import-old-chats) · [REST API](#rest-api) · [Run it all the time](#run-it-all-the-time) · [Moving to a new computer](#moving-to-a-new-computer) · [Tests](#tests) · [License](#license)
 
 ## Quick start
 
@@ -162,6 +162,81 @@ That becomes `vault/Core/SESSION_HANDOFF.md`, a note you can open and correct. T
 
 **4. Very long chat?** Say *"save your context before it compacts"*. The AI calls `pre_compaction_save`, which adds a dated snapshot to its own file in `vault/Agents/` and never erases the earlier ones.
 
+## Commands
+
+ECE is an engine, not only a folder of notes, and this is how you drive it. Every command has the same form:
+
+```bash
+.venv/bin/python engine/omniscience.py COMMAND
+```
+
+Run them from the `eternal-context-engine` folder (on Windows, `.venv\Scripts\python engine\omniscience.py COMMAND`). To type less on Linux or Mac, make a short name for it, from that same folder:
+
+```bash
+echo "alias ece='$PWD/.venv/bin/python $PWD/engine/omniscience.py'" >> ~/.bashrc    # on Mac: ~/.zshrc
+```
+
+Open a new terminal, and `ece status` does the same as the long version. Add `--help` to any command to see all its options.
+
+**The four you will use most**
+
+| When | Command |
+|---|---|
+| You turned the computer on | `start` |
+| You want to know if it is working | `status` |
+| Something looks wrong | `doctor`, then `logs` |
+| Before a big change | `backup` |
+
+### The engine
+
+| Command | What it does | When to use it |
+|---|---|---|
+| `start` | Starts the engine in the background. It reads new and changed notes and then watches the vault | After turning the computer on, unless you [installed the service](#run-it-all-the-time) |
+| `start --foreground` | The same, attached to the terminal | To watch what it does. Ctrl+C stops it |
+| `status` | Shows whether it is running and how many notes it has | To check that it is alive |
+| `logs` | Shows the last lines of the log. `--lines 200` shows more | To see what it is doing or why it failed |
+| `doctor` | Checks the installation, including a real save and a real search | First thing when something does not work |
+| `reindex` | Reads the whole vault again. The engine must be running | If searches miss notes that exist. Normally you never need it: edited notes and a new model are noticed on their own |
+| `stop` | Stops the engine. Your notes are not touched | Before changing the settings, or to free the memory |
+
+### Connecting AIs
+
+| Command | What it does | When to use it |
+|---|---|---|
+| `setup-ai claude-code` | Connects that program to your memory. Also `claude-desktop`, `cursor` and `zed` | Once for each AI program, and again if you move the folder |
+| `setup-ai --http ADDRESS` | Prints the entry for another computer | When the memory lives on a home server |
+| `mcp-start --key KEY` | Shares the memory on your network, on port 8766 | On the computer that keeps the vault |
+| `mcp-status`, `mcp-stop` | Shows or stops that sharing | |
+
+### Skills and old chats
+
+| Command | What it does | When to use it |
+|---|---|---|
+| `sync-skills` | Copies the skills in your vault to each AI program | After you add or edit a skill |
+| `sync-skills --list` | Lists the skills in the vault | |
+| `sync-skills --dry-run` | Shows what would be copied, without doing it | Before the first time |
+| `sync-skills --reverse` | Brings into the vault the skills you wrote in other programs | When you start with ECE and already have skills |
+| `import-history FILE --provider claude` | Turns an exported chat history into notes. Also `gpt` and `gemini` | To bring your past with you. Add `--dry-run` first to see the result, or `--limit 10` to try a few |
+
+### Safety net
+
+| Command | What it does | When to use it |
+|---|---|---|
+| `backup` | Saves the vault and the index to one file in `.omniscience/backups/` | Before a big change, or every so often |
+| `backup --output FOLDER` | The same, in the folder you choose | To keep the copy on another disk |
+| `sentinel-start` | Starts a small watcher that restarts the engine if it stops answering | When the engine runs for days without you looking |
+| `sentinel-status`, `sentinel-stop` | Shows or stops the watcher | |
+
+### A first day, from start to finish
+
+```bash
+.venv/bin/python engine/omniscience.py start                   # start the memory
+.venv/bin/python engine/omniscience.py doctor                  # everything in order?
+.venv/bin/python engine/omniscience.py setup-ai claude-code    # connect your AI
+.venv/bin/python engine/omniscience.py status                  # how many notes it knows
+.venv/bin/python engine/omniscience.py backup                  # a copy, just in case
+```
+
 ## Connect your AI
 
 ```bash
@@ -207,6 +282,70 @@ OMNI_MCP_KEY=a-long-random-key .venv/bin/python engine/omniscience.py setup-ai -
 ```
 
 Without a key the server only accepts connections from the same machine. The traffic is not encrypted, so outside a network you trust put a reverse proxy with HTTPS, such as Caddy, in front of port 8766.
+
+## Embedding models
+
+**What they are.** An embedding model is a small neural network that turns text into a list of numbers (a vector) that stands for its meaning. ECE does this with every piece of your notes. When you search, your question becomes a vector too, and the engine finds the notes whose vectors are closest. That is how "what did we choose for storage" can find a note that only says "we are going with PostgreSQL".
+
+The better the vectors, the better the results, so this is the most important choice in the whole configuration. All of them run **100% on your computer**: no API key, no cloud call, and your text is never sent anywhere.
+
+**The three models ECE is ready for.** Set `embedding.model` in `vault/config.yaml`:
+
+| Model | Download | Vector size | Memory while searching | Speed on a laptop CPU | Best for |
+|---|---|---|---|---|---|
+| **`Qwen/Qwen3-Embedding-0.6B`** (default) | 579 MB | 1024 | about 1 GB | 1 piece per second; 0.1 s per question | Best results |
+| `ibm-granite/granite-embedding-97m-multilingual-r2` | 124 MB | 384 | about 410 MB | 19 per second; under 0.01 s per question | Large vaults and older computers |
+| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 128 MB | 384 | about 430 MB | 20 per second; under 0.01 s per question | The smallest first start (465 MB at its peak) |
+
+**How well they find things.** How often the right note was among the first five results, with the complete search (meaning and words):
+
+| | 42 direct questions | 20 questions in other words than the note | 40 rare names and codes |
+|---|---|---|---|
+| Qwen3 0.6B | 100% | 70% | 100% |
+| Granite 97M | 100% | 50% | 100% |
+| MiniLM | 95% | 45% | 100% |
+
+Measured in December 2026 on real notes in English and Spanish, against 876 passages chosen to be easy to confuse. It is a small test: use it to compare the models with each other, not as a promise for your notes. Memory is for the whole engine with a small vault; speeds are with 4 threads of a laptop processor and passages of about 900 characters.
+
+**Which one should I use?** Start with the memory (RAM) of your computer and the size of your vault:
+
+| Your computer and your notes | Use | Why |
+|---|---|---|
+| Less than 8 GB of memory | **Granite 97M** | The whole engine stays around 410 MB, so the rest of your programs keep their space |
+| 8 GB or more, a normal vault | **Qwen3 0.6B** | About 1 GB while searching, and the best results of the three |
+| Any computer, thousands of notes | **Granite 97M** | 1,000 pieces of text are read in about 1 minute. With Qwen it is about 15 |
+| The first start runs out of memory | **MiniLM** | The lowest peak while it starts: 465 MB |
+| A strong computer: 6 or more processor threads, 8 GB or more, and several GB of disk to spare | **Qwen3 0.6B**, and try the [two extra steps](#embedding-models-for-strong-computers) | They re-order the best results. Compare them with your own questions |
+
+This is about the model that **searches** your notes. The AI you talk to (Claude, Gemini, a local model) is a separate choice: any of them works with any of these three. If that AI also runs on your computer, it needs its own memory on top of these numbers.
+
+More about each one:
+
+- **Qwen3 0.6B** finds more when you ask in other words than the note uses. It is also told that your question is a question, which helps it match questions with answers. The price is the first read: about 15 minutes for every 1,000 pieces of text (a piece is up to 1,500 characters). After that only notes that change are read again.
+- **Granite 97M** reads about 19 times faster and uses less than half the memory. Start here with thousands of notes, or with less than 8 GB of memory.
+- **MiniLM** is an older, proven model with a slightly lighter first start. The tests use it.
+
+**Changing the model.** Edit that line in `vault/config.yaml` and restart the engine:
+
+```bash
+.venv/bin/python engine/omniscience.py stop
+.venv/bin/python engine/omniscience.py start
+```
+
+It notices the new model, starts a new index and reads the vault again. Your notes are not modified.
+
+**Why no PyTorch.** PyTorch takes several GB, too much just to run a small model. ECE runs the three models with ONNX Runtime and the `tokenizers` library, in compressed (quantized) versions.
+
+**Safety.** The three models are pinned in [`engine/ready_models.py`](engine/ready_models.py): one exact version and one SHA-256 fingerprint per file. A file that does not match is deleted and never loaded. Models are data; ECE does not run code that comes with a model. `OMNI_TRUST_REMOTE_CODE=1` turns that protection off for models that demand it, and there is no reason to do so with the ones above.
+
+**Other models.** Any [sentence-transformers](https://www.sbert.net) model works after installing PyTorch (several GB):
+
+```bash
+.venv/bin/pip install -r engine/requirements-power.txt
+```
+
+<a id="embedding-models-for-strong-computers"></a>
+**For strong computers.** The same install enables two extra steps that re-order the best results: a **reranker**, a second model that reads the question next to each result, and **token-level search** (MaxSim, as in ColBERT), which compares word by word instead of one vector per piece. Both cost memory and time. See [how to turn them on](ECE-MULTI-VECTOR-UPGRADE.md).
 
 ## Obsidian
 
@@ -315,57 +454,6 @@ Each result carries its file and section, so the AI can cite where something cam
 
 New and edited notes are searchable a few seconds after you save them.
 
-## Embedding models
-
-**What they are.** An embedding model is a small neural network that turns text into a list of numbers (a vector) that stands for its meaning. ECE does this with every piece of your notes. When you search, your question becomes a vector too, and the engine finds the notes whose vectors are closest. That is how "what did we choose for storage" can find a note that only says "we are going with PostgreSQL".
-
-The better the vectors, the better the results, so this is the most important choice in the whole configuration. All of them run **100% on your computer**: no API key, no cloud call, and your text is never sent anywhere.
-
-**The three models ECE is ready for.** Set `embedding.model` in `vault/config.yaml`:
-
-| Model | Download | Vector size | Memory while searching | Speed on a laptop CPU | Best for |
-|---|---|---|---|---|---|
-| **`Qwen/Qwen3-Embedding-0.6B`** (default) | 579 MB | 1024 | about 1 GB | 1 piece per second; 0.1 s per question | Best results |
-| `ibm-granite/granite-embedding-97m-multilingual-r2` | 124 MB | 384 | about 410 MB | 19 per second; under 0.01 s per question | Large vaults and older computers |
-| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 128 MB | 384 | about 430 MB | 20 per second; under 0.01 s per question | The smallest first start (465 MB at its peak) |
-
-**How well they find things.** How often the right note was among the first five results, with the complete search (meaning and words):
-
-| | 42 direct questions | 20 questions in other words than the note | 40 rare names and codes |
-|---|---|---|---|
-| Qwen3 0.6B | 100% | 70% | 100% |
-| Granite 97M | 100% | 50% | 100% |
-| MiniLM | 95% | 45% | 100% |
-
-Measured in December 2026 on real notes in English and Spanish, against 876 passages chosen to be easy to confuse. It is a small test: use it to compare the models with each other, not as a promise for your notes. Memory is for the whole engine with a small vault; speeds are with 4 threads of a laptop processor and passages of about 900 characters.
-
-**Which one should I use?**
-
-- **Qwen3 0.6B** finds more when you ask in other words than the note uses. It is also told that your question is a question, which helps it match questions with answers. The price is the first read: about 15 minutes for every 1,000 pieces of text (a piece is up to 1,500 characters). After that only notes that change are read again.
-- **Granite 97M** reads about 19 times faster and uses less than half the memory. Start here with thousands of notes, or with less than 8 GB of memory.
-- **MiniLM** is an older, proven model with a slightly lighter first start. The tests use it.
-
-**Changing the model.** Edit that line in `vault/config.yaml` and restart the engine:
-
-```bash
-.venv/bin/python engine/omniscience.py stop
-.venv/bin/python engine/omniscience.py start
-```
-
-It notices the new model, starts a new index and reads the vault again. Your notes are not modified.
-
-**Why no PyTorch.** PyTorch takes several GB, too much just to run a small model. ECE runs the three models with ONNX Runtime and the `tokenizers` library, in compressed (quantized) versions.
-
-**Safety.** The three models are pinned in [`engine/ready_models.py`](engine/ready_models.py): one exact version and one SHA-256 fingerprint per file. A file that does not match is deleted and never loaded. Models are data; ECE does not run code that comes with a model. `OMNI_TRUST_REMOTE_CODE=1` turns that protection off for models that demand it, and there is no reason to do so with the ones above.
-
-**Other models.** Any [sentence-transformers](https://www.sbert.net) model works after installing PyTorch (several GB):
-
-```bash
-.venv/bin/pip install -r engine/requirements-power.txt
-```
-
-**For strong computers.** The same install enables two extra steps that re-order the best results: a **reranker**, a second model that reads the question next to each result, and **token-level search** (MaxSim, as in ColBERT), which compares word by word instead of one vector per piece. Both cost memory and time. See [how to turn them on](ECE-MULTI-VECTOR-UPGRADE.md).
-
 ## Privacy and security
 
 - **Only your computer can connect.** The engine listens on `127.0.0.1` and refuses to listen on a network without a key.
@@ -419,53 +507,6 @@ Python does the coordination; the heavy work runs in compiled code (LanceDB in R
 | `list_skills`, `read_skill`, `resolve_skills`, `sync_skills` | Find and load the skills in your vault |
 | `register_agent`, `list_agents` | Give each AI its own private space next to the shared one |
 | `migrate_history` | Turn an exported chat history into notes |
-
-## Commands
-
-Every command starts with `.venv/bin/python engine/omniscience.py` (on Windows, `.venv\Scripts\python engine\omniscience.py`). Add `--help` to any of them to see all its options.
-
-**The engine**
-
-```bash
-.venv/bin/python engine/omniscience.py start              # start in the background
-.venv/bin/python engine/omniscience.py start --foreground # stay attached to the terminal
-.venv/bin/python engine/omniscience.py status             # is it running? how many notes?
-.venv/bin/python engine/omniscience.py logs --lines 50    # the last lines of the log
-.venv/bin/python engine/omniscience.py doctor             # check everything, with a real save and search
-.venv/bin/python engine/omniscience.py reindex            # read the whole vault again
-.venv/bin/python engine/omniscience.py stop
-```
-
-**Connecting AIs**
-
-```bash
-.venv/bin/python engine/omniscience.py setup-ai claude-code      # or claude-desktop, cursor, zed
-.venv/bin/python engine/omniscience.py setup-ai --http SERVER_IP # print the entry for another computer
-.venv/bin/python engine/omniscience.py mcp-start --key KEY       # share the memory on your network (port 8766)
-.venv/bin/python engine/omniscience.py mcp-status
-.venv/bin/python engine/omniscience.py mcp-stop
-```
-
-**Skills and old chats**
-
-```bash
-.venv/bin/python engine/omniscience.py sync-skills --list        # which skills are in the vault
-.venv/bin/python engine/omniscience.py sync-skills --dry-run     # show what would be copied
-.venv/bin/python engine/omniscience.py sync-skills               # copy them to each AI program
-.venv/bin/python engine/omniscience.py import-history FILE --provider claude --dry-run
-```
-
-**Safety net**
-
-```bash
-.venv/bin/python engine/omniscience.py backup                    # vault and index in one file
-.venv/bin/python engine/omniscience.py backup --output DIR       # choose where
-.venv/bin/python engine/omniscience.py sentinel-start            # restart the engine if it stops answering
-.venv/bin/python engine/omniscience.py sentinel-status
-.venv/bin/python engine/omniscience.py sentinel-stop
-```
-
-Backups go to `.omniscience/backups/` unless you choose another folder. Something not working? Run `doctor` first, then `logs`.
 
 ## Settings
 
