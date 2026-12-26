@@ -8,6 +8,8 @@ Long-term memory for your AI, kept on your own computer.
 
 Long chats drift: the model forgets what you decided, and when the window fills up the provider replaces your history with a summary. ECE keeps the real notes outside the chat, as plain Markdown files you can open in Obsidian, search and edit. Any AI that speaks MCP can read them and add to them.
 
+In development since late 2025. The history of this repository starts with the first code, in February 2026.
+
 - **Local.** Your notes, the index and the models stay on your machine. No account, no subscription.
 - **Light.** No PyTorch. Search runs on ONNX Runtime and needs no graphics card.
 - **Finds by meaning and by exact words**, and understands dates: "what did we decide last week" returns last week's notes.
