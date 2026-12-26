@@ -6,7 +6,7 @@
 
 Long-term memory for your AI, kept on your own computer.
 
-Long chats drift: the model forgets what you decided, and when the window fills up the provider replaces your history with a summary. ECE keeps the real notes outside the chat, as plain Markdown files you can open in Obsidian, search and edit. Any AI that speaks MCP can read them and add to them.
+Your AI should not start from zero in every chat. ECE keeps what you decided, what you are building and how you like to work outside the chat, as plain Markdown files you can open in Obsidian, search and edit. Any AI that speaks MCP can read them and add to them.
 
 In development since late 2025. The history of this repository starts with the first code, in February 2026.
 
@@ -16,9 +16,41 @@ In development since late 2025. The history of this repository starts with the f
 - **One memory for every AI**: Claude, Cursor, Zed, Gemini CLI, Codex and others, at the same time.
 - **Works in many languages**, including asking in one language and finding notes in another.
 
+## The problem: long chats get worse
+
+Every model does this: Claude, GPT, Gemini, Grok, Codex. As a chat grows, the model drops decisions, contradicts itself and suggests things you already ruled out. You spend more time correcting than building.
+
+Then the chat gets too long and the provider replaces your history with a summary. The code you shared becomes "the user shared some code". The decision you made becomes "the user discussed the project". The model does not know what was cut, so it fills the gaps with guesses.
+
+And when you open a new chat, or change to another AI, you explain everything again.
+
+ECE keeps the real text in your vault. When a chat ends, is summarized or moves to another AI, the next one reads what you actually wrote.
+
+## What it does
+
+```
+ Your notes (Markdown)  <-->  Obsidian: read, edit, see the graph
+          |
+          v
+ ECE engine: indexes every note on your computer
+          |
+          v
+ MCP server / REST API  <-->  Claude, Cursor, Zed, Gemini CLI, Codex, your scripts
+```
+
+- **You write notes, ECE reads them.** Save a file in the vault and it can be found a few seconds later.
+- **The AI searches before it answers**, and gets the passage with its file and section.
+- **The AI saves what matters.** Facts, preferences and decisions go to your vault, where you can read, correct or delete them.
+- **Work continues where it stopped.** At the end of a session the AI writes a handoff; the next one starts from it.
+- **Several AIs share one memory**, and each can also have its own private space.
+- **Your old chats come with you.** Exports from Claude, ChatGPT and Gemini become notes.
+- **It takes care of itself.** A nightly job clears session noise, archives old task notes, looks for broken links and checks that search works.
+
+**What people can use it for:** long coding projects, research notes, a personal assistant that knows your preferences, a shared memory for several agents, or the search part (RAG) of your own program.
+
 ## Contents
 
-[Quick start](#quick-start) · [Connect your AI](#connect-your-ai) · [What the AI can do](#what-the-ai-can-do) · [Embedding models](#embedding-models) · [How search works](#how-search-works) · [The vault](#the-vault) · [Surviving compaction](#surviving-compaction) · [Memory tiers](#memory-tiers) · [Privacy and security](#privacy-and-security) · [Settings](#settings) · [Commands](#commands) · [Skills](#skills) · [Import old chats](#import-old-chats) · [REST API](#rest-api) · [Run it all the time](#run-it-all-the-time) · [How it is built](#how-it-is-built) · [Tests](#tests) · [License](#license)
+[The problem](#the-problem-long-chats-get-worse) · [What it does](#what-it-does) · [Quick start](#quick-start) · [Connect your AI](#connect-your-ai) · [What the AI can do](#what-the-ai-can-do) · [Embedding models](#embedding-models) · [How search works](#how-search-works) · [The vault](#the-vault) · [Obsidian](#obsidian) · [Surviving compaction](#surviving-compaction) · [Memory tiers](#memory-tiers) · [Privacy and security](#privacy-and-security) · [Settings](#settings) · [Commands](#commands) · [Skills](#skills) · [Import old chats](#import-old-chats) · [REST API](#rest-api) · [Run it all the time](#run-it-all-the-time) · [How it is built](#how-it-is-built) · [Tests](#tests) · [License](#license)
 
 ## Quick start
 
@@ -165,32 +197,45 @@ vault/
 
 Everything is Markdown. The index in `.lancedb/` is built from it and can be deleted at any time; the engine makes it again.
 
-Open the `vault/` folder in [Obsidian](https://obsidian.md) to see the notes as a graph (Ctrl/Cmd+G). A starter configuration with colors and linked example notes is included. Delete the examples in `Knowledge/` when you like.
+**Moving to another computer:** copy the folder without `.venv`, run `bash setup.sh` and start the engine. It also works from a USB drive.
 
-**Moving to another computer:** copy the folder without `.venv`, run `bash setup.sh` and start the engine.
+## Obsidian
+
+ECE works without Obsidian, and Obsidian is the best way to look at your memory. Install it from [obsidian.md](https://obsidian.md) (free) and open the `vault/` folder, not the folder of the repository. It comes prepared:
+
+- **Graph view** with Ctrl/Cmd+G: Core in cyan, Knowledge in green, Archive in violet. The example notes are linked, so there is something to see on the first day.
+- **Dark theme** with folder colors in the sidebar and styled callouts.
+- **`HOME.md`** as the starting page, and **`DASHBOARD.md`**, a list of your notes that ECE writes when it starts.
+- **Panels already on**: graph, backlinks, outline, properties, tags, templates and daily notes.
+
+Link notes with double brackets (`[[Note name]]`) and the graph grows with your work. Delete the examples in `Knowledge/` when you have your own notes.
 
 ## Surviving compaction
 
-When a chat gets too long, the provider replaces it with a short summary. Details and decisions disappear and the model does not know what is missing.
+A model can only hold a limited amount of text at once. When a chat gets close to that limit, the provider compacts it: it replaces the chat with a short summary. Details and decisions disappear and the model does not know what is missing, so it treats the summary as the whole story.
 
-`bootstrap_agent(reason="session_start")` loads the real notes back: your Core files, the last handoff and the current work. `setup-ai claude-code` writes a `CLAUDE.md` that asks Claude Code to do this in every session. For other programs add this to your system prompt:
+`bootstrap_agent(reason="session_start")` loads the real notes back: your Core files, the last handoff and the current work. They are the files you and your AI wrote, not a summary of a summary. `setup-ai claude-code` writes a `CLAUDE.md` that asks Claude Code to do this in every session. For other programs add this to your system prompt:
 
 ```
 At the start of every session call bootstrap_agent(reason="session_start") before anything else.
 At the end of meaningful work call record_handoff.
 ```
 
-The state lives in `vault/Core/`: `SESSION_HANDOFF.md`, `ACTIVE_CONTEXT.md` and `FRESHNESS.md`.
+The state lives in `vault/Core/`:
+
+- `SESSION_HANDOFF.md`: what was just done and what comes next
+- `ACTIVE_CONTEXT.md`: the files and goals of the current work
+- `FRESHNESS.md`: when each core file was last updated, so the AI knows what may be old
 
 ## Memory tiers
 
 The AI calls `store("...")` and the engine decides where it goes, with fixed rules and no extra model:
 
-| Tier | File | Kept |
-|---|---|---|
-| Session noise | `vault/Cache/session-YYYY-MM-DD.md` | until the nightly cleanup |
-| Current work | `vault/Archive/short/YYYY-MM-DD.md` | 30 days |
-| Preferences and decisions | `vault/Archive/MEMORY.md` | always |
+| Tier | What goes there | File | Kept |
+|---|---|---|---|
+| Session noise | greetings, one-off questions | `vault/Cache/session-YYYY-MM-DD.md` | until the nightly cleanup |
+| Current work | "working on", "blocked", "this week" | `vault/Archive/short/YYYY-MM-DD.md` | 30 days, then moved to `Archive/short_expired/`, where it ranks lower but can still be found |
+| Preferences and decisions | "always", "never", "we decided", "from now on" | `vault/Archive/MEMORY.md` | always |
 
 "Remember this" or "never forget" always means keep. When in doubt it keeps the note as current work.
 
@@ -297,7 +342,7 @@ bash setup.sh --install-service            # start at every login, restart if it
 bash engine/install_nightly_timer.sh       # nightly check and cleanup
 ```
 
-The nightly job checks that saving and searching work, empties `vault/Cache/`, removes notes in `Archive/short/` older than 30 days and writes its log to `.omniscience/nightly.log`.
+The nightly job checks that saving and searching work, empties `vault/Cache/`, moves notes in `Archive/short/` older than 30 days to `Archive/short_expired/`, lists broken links, updates `FRESHNESS.md`, compacts the index and writes its log to `.omniscience/nightly.log`.
 
 ## How it is built
 
@@ -317,6 +362,13 @@ The nightly job checks that saving and searching work, empties `vault/Cache/`, r
 
 Python does the coordination; the heavy work runs in compiled code (LanceDB in Rust, ONNX Runtime in C++).
 
+**Design decisions**
+
+- **Markdown is the source of truth.** The index is only a copy for searching. If ECE disappeared tomorrow, you would still have your notes.
+- **The AI does not choose the memory tier.** Fixed rules do, so the memory stays tidy with any model.
+- **No lock-in.** Change the AI, the embedding model or the computer and keep the same vault.
+- **Two ways to connect.** On the same computer the AI starts the MCP server itself; over the network one server serves every machine.
+
 ## Tests
 
 ```bash
@@ -330,4 +382,4 @@ They use a temporary vault and never touch your notes. The first run downloads t
 
 Dual license, see [LICENSE](LICENSE): AGPL-3.0 for free use (if you change it or offer it as a service, you publish your changes), or a commercial license for closed products. [Open an issue](https://github.com/KCommader/eternal-context-engine/issues) to ask for one.
 
-Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Copyright © 2026 KCommander.
+Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). By sending one you assign its copyright to KCommander, which is what makes the dual license possible. Copyright © 2026 KCommander.
