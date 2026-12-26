@@ -2,29 +2,64 @@
   <img src="assets/ece-banner.png" width="100%" style="max-width:900px; border-radius:8px;" alt="Eternal Context Engine">
 </p>
 
-# Eternal Context Engine
+<div align="center">
 
-Long-term memory for your AI, kept on your own computer.
+# Eternal Context Engine (ECE)
 
-Your AI should not start from zero in every chat. ECE keeps what you decided, what you are building and how you like to work outside the chat, as plain Markdown files you can open in Obsidian, search and edit. Any AI that speaks MCP can read them and add to them.
+### Eternal memory for any AI. Local, private, portable.
+
+[![Python](https://img.shields.io/badge/Python-3.11%2B-blue?style=flat-square&logo=python)](https://python.org)
+[![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-purple?style=flat-square)](https://modelcontextprotocol.io)
+[![LanceDB](https://img.shields.io/badge/Vector%20DB-LanceDB-orange?style=flat-square)](https://lancedb.com)
+[![Obsidian](https://img.shields.io/badge/Vault-Obsidian%20ready-7C3AED?style=flat-square&logo=obsidian)](https://obsidian.md)
+[![License](https://img.shields.io/badge/License-AGPL%20v3%20%2F%20Commercial-blue?style=flat-square)](LICENSE)
+
+</div>
+
+Your AI shouldn't start from scratch every session. And the longer you talk to it, the more it forgets, contradicts itself and hallucinates.
+
+**ECE fixes the memory part.** It gives your AI a permanent, searchable long-term memory, stored on your computer as plain Markdown files that you can read and edit.
+
+**Works with** Claude Code, Claude Desktop, Cursor, Zed, Gemini CLI, Codex, or any AI that speaks MCP.
+
+> No cloud. No subscription. No lock-in. Your context lives on your machine, or on a USB drive.
+
+---
+
+## The problem: the longer the conversation, the worse the AI gets
+
+Every AI has this problem: Claude, GPT, Gemini, Grok, Codex, all of them. The longer a conversation runs, the more the model degrades. It forgets decisions. It contradicts itself. It loses track of your architecture, your constraints, what you already ruled out. You spend more time correcting than building.
+
+Then the conversation gets too long and the provider **compacts** it: your history is replaced with a summary. The code you shared becomes "user shared some code". The architecture you locked in becomes "user discussed project structure". The AI doesn't know what was lost, so it fills the gaps with guesses.
+
+And when you open a new chat, or switch to another AI, you explain everything again.
+
+## The solution: keep the context outside the conversation
+
+With ECE, your context lives in **your vault**, a folder of notes on your computer, and not in the chat. The AI looks things up there while it works, writes down what matters, and leaves a handoff for the next session. The chat can end, be summarized or move to another AI, and the memory is still there.
+
+## How ECE solves it
+
+| The problem | What ECE does |
+|---|---|
+| **The AI forgets what you decided** | It saves decisions, preferences and facts in your vault (`store`) and searches them before answering (`search_memory`) |
+| **It fills the gaps with guesses** | Each result comes with the note and section it was taken from, and weak matches are marked, so the AI has something real to stand on |
+| **Compaction erases the details** | The original notes are outside the chat. After a compaction the AI reads them again (`bootstrap_agent`) |
+| **Every new chat starts from zero** | The last session leaves a handoff: what was done, what comes next, what is still open (`record_handoff`) |
+| **Each AI has its own memory, or none** | Claude, Gemini, Codex and the rest read and write the same vault |
+| **Your history sits on a provider's servers** | Notes, index and search models stay on your machine |
+
+ECE can't make a model smarter, and a model can still make mistakes. What it does is give it the facts you wrote down, so that it doesn't have to guess.
+
+### Why "Eternal Context Engine"?
+
+- **Context** is everything the AI knows while it answers you: who you are, what you are building, what you already decided. Normally it lives inside the chat.
+- **Eternal**, because here it does not end with the chat. It outlives the session, the summary, the model and the computer.
+- **Engine**, because it is not only a folder of notes. A program runs in the background, indexes every note, finds the right one and hands it to the AI.
 
 In development since late 2025. The history of this repository starts with the first code, in February 2026.
 
-- **Local.** Your notes, the index and the models stay on your machine. No account, no subscription.
-- **Light.** No PyTorch. Search runs on ONNX Runtime and needs no graphics card.
-- **Finds by meaning and by exact words**, and understands dates: "what did we decide last week" returns last week's notes.
-- **One memory for every AI**: Claude, Cursor, Zed, Gemini CLI, Codex and others, at the same time.
-- **Works in many languages**, including asking in one language and finding notes in another.
-
-## The problem: long chats get worse
-
-Every model does this: Claude, GPT, Gemini, Grok, Codex. As a chat grows, the model drops decisions, contradicts itself and suggests things you already ruled out. You spend more time correcting than building.
-
-Then the chat gets too long and the provider replaces your history with a summary. The code you shared becomes "the user shared some code". The decision you made becomes "the user discussed the project". The model does not know what was cut, so it fills the gaps with guesses.
-
-And when you open a new chat, or change to another AI, you explain everything again.
-
-ECE keeps the real text in your vault. When a chat ends, is summarized or moves to another AI, the next one reads what you actually wrote.
+---
 
 ## What it does
 
@@ -32,25 +67,35 @@ ECE keeps the real text in your vault. When a chat ends, is summarized or moves 
  Your notes (Markdown)  <-->  Obsidian: read, edit, see the graph
           |
           v
- ECE engine: indexes every note on your computer
+ ECE engine: indexes every note on your computer (LanceDB + BM25)
           |
           v
- MCP server / REST API  <-->  Claude, Cursor, Zed, Gemini CLI, Codex, your scripts
+ MCP server / REST API  <-->  any AI on your machine or your network
+          |
+          v
+ The AI remembers you. Every session. On every machine.
 ```
 
-- **You write notes, ECE reads them.** Save a file in the vault and it can be found a few seconds later.
-- **The AI searches before it answers**, and gets the passage with its file and section.
+- **Write notes in Markdown.** The engine indexes them by itself, a few seconds after you save.
+- **The AI searches your vault** and gets the passage it needs, with its file and section.
 - **The AI saves what matters.** Facts, preferences and decisions go to your vault, where you can read, correct or delete them.
-- **Work continues where it stopped.** At the end of a session the AI writes a handoff; the next one starts from it.
-- **Several AIs share one memory**, and each can also have its own private space.
+- **It finds things by meaning and by exact words**, and understands dates: "what did we decide last week" puts last week's notes first. You can ask in one language and find notes in another.
+- **Several AIs, one memory.** Claude, Gemini and Codex can work from the same vault at the same time, each with its own private space too.
+- **It is light.** No PyTorch and no graphics card needed. Search runs on ONNX Runtime.
 - **Your old chats come with you.** Exports from Claude, ChatGPT and Gemini become notes.
-- **It takes care of itself.** A nightly job clears session noise, archives old task notes, looks for broken links and checks that search works.
+- **It takes care of itself.** An optional nightly job clears session noise, archives old task notes and checks that search works.
 
-**What people can use it for:** long coding projects, research notes, a personal assistant that knows your preferences, a shared memory for several agents, or the search part (RAG) of your own program.
+**Use it for** long coding projects, research, a personal assistant that knows your preferences, a shared memory for several agents, or as the search part (RAG) of your own program.
+
+---
 
 ## Contents
 
-[The problem](#the-problem-long-chats-get-worse) · [What it does](#what-it-does) · [Quick start](#quick-start) · [Connect your AI](#connect-your-ai) · [What the AI can do](#what-the-ai-can-do) · [Embedding models](#embedding-models) · [How search works](#how-search-works) · [The vault](#the-vault) · [Obsidian](#obsidian) · [Surviving compaction](#surviving-compaction) · [Memory tiers](#memory-tiers) · [Privacy and security](#privacy-and-security) · [Settings](#settings) · [Commands](#commands) · [Skills](#skills) · [Import old chats](#import-old-chats) · [REST API](#rest-api) · [Run it all the time](#run-it-all-the-time) · [How it is built](#how-it-is-built) · [Tests](#tests) · [License](#license)
+**Start:** [Quick start](#quick-start) · [Using ECE day to day](#using-ece-day-to-day) · [Connect your AI](#connect-your-ai) · [Obsidian](#obsidian)
+
+**Understand:** [Surviving compaction](#surviving-compaction) · [The vault](#the-vault) · [Memory tiers](#memory-tiers) · [How search works](#how-search-works) · [Embedding models](#embedding-models) · [Privacy and security](#privacy-and-security) · [How it is built](#how-it-is-built)
+
+**Look up:** [What the AI can do](#what-the-ai-can-do) · [Commands](#commands) · [Settings](#settings) · [Skills](#skills) · [Import old chats](#import-old-chats) · [REST API](#rest-api) · [Run it all the time](#run-it-all-the-time) · [Moving to a new computer](#moving-to-a-new-computer) · [Tests](#tests) · [License](#license)
 
 ## Quick start
 
@@ -72,9 +117,50 @@ bash setup.sh
    ```
 
    The first start downloads the embedding model (579 MB) and reads your notes. Later starts work offline.
-3. Connect your AI (next section).
+3. Connect your AI. For Claude Code:
+
+   ```bash
+   .venv/bin/python engine/omniscience.py setup-ai claude-code
+   ```
+
+   For the others, see [Connect your AI](#connect-your-ai).
 
 On Windows run `powershell -ExecutionPolicy Bypass -File setup.ps1` in place of `bash setup.sh`, and use `.venv\Scripts\python` in place of `.venv/bin/python`. Development and testing happen on Linux; Windows and Mac have not been tested yet, so please open an issue if something fails there.
+
+## Using ECE day to day
+
+Once your AI is connected you talk to it as always. You don't type these commands: the AI calls them. You can also ask for them in plain words.
+
+**1. Start: the AI loads your context.** At the beginning of a session it calls
+
+```
+bootstrap_agent(agent="claude", reason="session_start")
+```
+
+and gets a map of what to read first: your Core files, the current work, the last handoff and its next actions, and which files may be out of date. With Claude Code this is automatic after `setup-ai claude-code`. In other programs, add the lines in [Surviving compaction](#surviving-compaction) to your system prompt, or say *"load my context from ECE"*.
+
+**2. Work: it searches and saves.**
+
+| You say | The AI calls |
+|---|---|
+| "What did we decide about the database last week?" | `search_memory` |
+| "Remember that I prefer Python for data pipelines" | `store`, and it is kept for good |
+| "This week we are only working on the login page" | `update_working_set` or `store` |
+
+**3. Finish: it leaves a handoff.** Say *"record a handoff"* before you close, and the AI writes down where things stand:
+
+```
+record_handoff(
+  summary="Login page works. Password reset is half done.",
+  next_actions=["Finish the reset email", "Test it on a phone"],
+  changed_files=["app/login.py", "app/reset.py"],
+  open_questions=["How long should a reset link last?"]
+)
+```
+
+That becomes `vault/Core/SESSION_HANDOFF.md`, a note you can open and correct. The next session starts from it, tomorrow or on another computer that uses the same vault, **even if it is a different AI**.
+
+**4. Very long chat?** Say *"save your context before it compacts"*. The AI calls `pre_compaction_save`, which adds a dated snapshot to its own file in `vault/Agents/` and never erases the earlier ones.
 
 ## Connect your AI
 
@@ -122,66 +208,63 @@ OMNI_MCP_KEY=a-long-random-key .venv/bin/python engine/omniscience.py setup-ai -
 
 Without a key the server only accepts connections from the same machine. The traffic is not encrypted, so outside a network you trust put a reverse proxy with HTTPS, such as Caddy, in front of port 8766.
 
-## What the AI can do
+## Obsidian
 
-| Tool | What it does |
-|---|---|
-| `search_memory` | Search the vault by meaning, words and date |
-| `store` | Save a fact, preference or decision; the engine picks the memory tier |
-| `read_vault_file`, `list_vault`, `verify_vault_file` | Read a note, browse notes, check that a note exists |
-| `bootstrap_agent` | Load who you are, the last handoff and the current work at the start of a session |
-| `record_handoff`, `update_working_set`, `pre_compaction_save` | Write down where the work stands before the chat ends or is summarized |
-| `freshness_report` | Show when each core file was last updated |
-| `list_skills`, `read_skill`, `resolve_skills`, `sync_skills` | Find and load the skills in your vault |
-| `register_agent`, `list_agents` | Give each AI its own private space next to the shared one |
-| `migrate_history` | Turn an exported chat history into notes |
+ECE works without Obsidian, but this is the best way to live in your memory: the graph grows as your work does. Install it from [obsidian.md](https://obsidian.md) (free) and open the `vault/` folder, not the folder of the repository.
 
-## Embedding models
+**This is how it looks when you open it:**
 
-An embedding model turns text into numbers so that a search can match meaning, not only words. It runs on your computer; your text is never sent anywhere.
+![The start page in Obsidian: folders in color, cards and the graph of the notes](assets/screenshots/home.png)
 
-| `embedding.model` in `vault/config.yaml` | Download | Memory while searching | Speed on a laptop CPU | Best for |
-|---|---|---|---|---|
-| **`Qwen/Qwen3-Embedding-0.6B`** (default) | 579 MB | about 1 GB | 1 piece per second; 0.1 s per question | Best results |
-| `ibm-granite/granite-embedding-97m-multilingual-r2` | 124 MB | about 410 MB | 19 per second; under 0.01 s per question | Large vaults and older computers |
-| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 128 MB | about 430 MB | 20 per second; under 0.01 s per question | The smallest first start (465 MB at its peak) |
+*`HOME.md`, the start page, next to the graph.*
 
-How often the right note was among the first five results, with the complete search (meaning, words):
+![A project note next to the graph](assets/screenshots/vault-and-graph.png)
 
-| | 42 direct questions | 20 questions in other words than the note | 40 rare names and codes |
-|---|---|---|---|
-| Qwen3 0.6B | 100% | 70% | 100% |
-| Granite 97M | 100% | 50% | 100% |
-| MiniLM | 95% | 45% | 100% |
+*A project note with its links. Every link you write is a line in the graph.*
 
-Measured in December 2026 on real notes in English and Spanish, against 876 passages chosen to be easy to confuse. It is a small test: use it to compare the models with each other, not as a promise for your notes. Memory is for the whole engine with a small vault; speeds are with 4 threads of a laptop processor and passages of about 900 characters.
+![The whole vault as a graph, colored by folder](assets/screenshots/graph.png)
 
-**Choosing.** Qwen finds more, and reading a large vault for the first time takes long: about 15 minutes for every 1,000 pieces of text (a piece is up to 1,500 characters). After that only notes that change are read again. With thousands of notes or less than 8 GB of memory, start with Granite.
+*The whole vault as a graph. The notes in these pictures are invented examples.*
 
-**Changing.** Edit `vault/config.yaml` and restart the engine. It notices the new model, starts a new index and reads the vault again. Your notes are not modified.
+The look is part of the repository and is already turned on, there is no theme to install:
 
-**Safety.** These three models are pinned in [`engine/ready_models.py`](engine/ready_models.py): one exact version and one SHA-256 fingerprint per file. A file that does not match is deleted and never loaded. Models are data; ECE does not run code that comes with a model. `OMNI_TRUST_REMOTE_CODE=1` turns that protection off for models that demand it, and there is no reason to do so with the ones above.
+- **One color per folder**, the same in the sidebar and in the graph: Core in cyan, Knowledge in green, Archive in violet, Skills in amber.
+- **`HOME.md`**, a start page with a card for each part of the memory, linked to the files behind it.
+- **Cards for your own notes.** Write `> [!memory] Title` and the text below it. The types are `identity`, `memory`, `session`, `cache`, `knowledge`, `skills` and `engine`, besides the ones Obsidian already has.
+- **Graph view** with Ctrl/Cmd+G. The example notes are linked, so there is something to see on the first day.
+- **`DASHBOARD.md`**, a list of your notes that ECE writes when it starts.
+- **Panels already on**: graph, backlinks, outline, properties, tags, templates and daily notes.
 
-**Other models.** Any [sentence-transformers](https://www.sbert.net) model works after installing PyTorch (several GB):
+The whole style is one file, `vault/.obsidian/snippets/ece.css`. It loads nothing from the internet. To change a color, edit it there; to turn the style off, go to Settings → Appearance → CSS snippets.
 
-```bash
-.venv/bin/pip install -r engine/requirements-power.txt
+Link notes with double brackets (`[[Note name]]`) and the graph grows with your work. Delete the examples in `Knowledge/` when you have your own notes.
+
+## Surviving compaction
+
+**What compaction actually is.** Every AI runs on a context window: a hard limit on how much text the model can hold at once. When a long conversation gets close to that limit there is no more room, so the program replaces your history with a summary.
+
+The AI works from that summary as if it were the full picture. That is why it suddenly contradicts decisions you made earlier, suggests what you already ruled out, or acts like it is meeting your project for the first time. It isn't malfunctioning. It no longer has access to what you said.
+
+**What ECE does about it.** It gives the AI a source of truth outside the conversation:
+
+```
+bootstrap_agent(agent="claude", reason="compact_recovery")
 ```
 
-That also enables the optional [reranker and token-level search](ECE-MULTI-VECTOR-UPGRADE.md).
+The AI is pointed to your Core files, the last handoff and the current work, and reads them again. Not a summary of a summary: the actual files.
 
-## How search works
+`setup-ai claude-code` writes a `CLAUDE.md` that asks Claude Code to do this in every session. For other programs add this to your system prompt:
 
-1. **By meaning**: the question and your notes are compared as vectors (LanceDB, on disk).
-2. **By words**: a BM25 index finds exact names, numbers and rare terms.
-3. **By section title**: a heading that matches the question counts too.
-4. The three lists are merged by position (reciprocal rank fusion). A match by words counts by how much of the question it covers: a note with the exact name or code comes first, and one that only shares small words does not push down a note that says the same thing in other words.
-5. At most two pieces per note are returned, so one long file cannot fill the answer.
-6. **Dates**: with words such as "today", "last week" or "latest" (English and Spanish), newer notes come first. The date comes from the heading, the file name or the note itself.
+```
+At the start of every session call bootstrap_agent(agent="your AI's name", reason="session_start") before anything else.
+At the end of meaningful work call record_handoff.
+```
 
-Each result carries its file and section, so the AI can cite where something came from. When a result shares no words with the question, it is marked as a weak match to check first.
+The state lives in `vault/Core/`:
 
-New and edited notes are searchable a few seconds after you save them.
+- `SESSION_HANDOFF.md`: what was just done and what comes next
+- `ACTIVE_CONTEXT.md`: the files and goals of the current work
+- `FRESHNESS.md`: when each core file was last updated, so the AI knows what may be old
 
 ## The vault
 
@@ -197,55 +280,91 @@ vault/
 
 Everything is Markdown. The index in `.lancedb/` is built from it and can be deleted at any time; the engine makes it again.
 
-**Moving to another computer:** copy the folder without `.venv`, run `bash setup.sh` and start the engine. It also works from a USB drive.
-
-## Obsidian
-
-ECE works without Obsidian, and Obsidian is the best way to look at your memory. Install it from [obsidian.md](https://obsidian.md) (free) and open the `vault/` folder, not the folder of the repository.
-
-![A note and the graph side by side in Obsidian](assets/screenshots/vault-and-graph.png)
-
-![The whole vault as a graph, colored by folder](assets/screenshots/graph.png)
-
-*The notes in these pictures are invented examples.*
-
-It comes prepared:
-
-- **Graph view** with Ctrl/Cmd+G: Core in cyan, Knowledge in green, Archive in violet, Skills in orange. The example notes are linked, so there is something to see on the first day.
-- **Dark theme** with folder colors in the sidebar and styled callouts.
-- **`HOME.md`** as the starting page, and **`DASHBOARD.md`**, a list of your notes that ECE writes when it starts.
-- **Panels already on**: graph, backlinks, outline, properties, tags, templates and daily notes.
-
-Link notes with double brackets (`[[Note name]]`) and the graph grows with your work. Delete the examples in `Knowledge/` when you have your own notes.
-
-## Surviving compaction
-
-A model can only hold a limited amount of text at once. When a chat gets close to that limit, the provider compacts it: it replaces the chat with a short summary. Details and decisions disappear and the model does not know what is missing, so it treats the summary as the whole story.
-
-`bootstrap_agent(reason="session_start")` loads the real notes back: your Core files, the last handoff and the current work. They are the files you and your AI wrote, not a summary of a summary. `setup-ai claude-code` writes a `CLAUDE.md` that asks Claude Code to do this in every session. For other programs add this to your system prompt:
-
-```
-At the start of every session call bootstrap_agent(reason="session_start") before anything else.
-At the end of meaningful work call record_handoff.
-```
-
-The state lives in `vault/Core/`:
-
-- `SESSION_HANDOFF.md`: what was just done and what comes next
-- `ACTIVE_CONTEXT.md`: the files and goals of the current work
-- `FRESHNESS.md`: when each core file was last updated, so the AI knows what may be old
+The three Core files are the foundation: `USER.md` says who you are, `SOUL.md` how the AI should behave and `COMPANY-SOUL.md` what your project or organization is about. Fill them in once and every session starts with them.
 
 ## Memory tiers
 
-The AI calls `store("...")` and the engine decides where it goes, with fixed rules and no extra model:
+Not everything deserves to be remembered forever. ECE sorts what the AI saves into three tiers, and you never classify anything by hand:
 
 | Tier | What goes there | File | Kept |
 |---|---|---|---|
-| Session noise | greetings, one-off questions | `vault/Cache/session-YYYY-MM-DD.md` | until the nightly cleanup |
-| Current work | "working on", "blocked", "this week" | `vault/Archive/short/YYYY-MM-DD.md` | 30 days, then moved to `Archive/short_expired/`, where it ranks lower but can still be found |
-| Preferences and decisions | "always", "never", "we decided", "from now on" | `vault/Archive/MEMORY.md` | always |
+| **Session noise** | greetings, one-off questions | `vault/Cache/session-YYYY-MM-DD.md` | until the nightly cleanup |
+| **Current work** | active tasks, project state, work in progress | `vault/Archive/short/YYYY-MM-DD.md` | 30 days, then moved to `Archive/short_expired/`, where it ranks lower but can still be found |
+| **Long term** | preferences, decisions, who you are, rules | `vault/Archive/MEMORY.md` | always |
 
-"Remember this" or "never forget" always means keep. When in doubt it keeps the note as current work.
+**How it decides** (`engine/memory_classifier.py`). Fixed rules read the text. No extra model is involved, so it is instant and works the same with any AI:
+
+- **Some words always mean keep**: "remember this", "never forget", "important", "permanent".
+- **Long term**: "always", "never", "prefer", "we decided", "from now on", "tech stack".
+- **Current work**: "working on", "next step", "blocked", "pending", "this week", "for now".
+- **Session noise**: greetings, "just checking", "show me", "right now". Only for short remarks: a text of more than 12 words is never treated as noise.
+- **When nothing matches, it is kept as current work.** Better to keep than to lose.
+
+The AI calls `store("...")` and the engine does the rest. That is the whole interface. If you want a model to decide instead, set `memory.classifier_mode` to `llm` or `hybrid` (needs [Ollama](https://ollama.com), also local).
+
+## How search works
+
+1. **By meaning**: the question and your notes are compared as vectors (LanceDB, on disk).
+2. **By words**: a BM25 index finds exact names, numbers and rare terms.
+3. **By section title**: a heading that matches the question counts too.
+4. The three lists are merged by position (reciprocal rank fusion). A match by words counts by how much of the question it covers: a note with the exact name or code comes first, and one that only shares small words does not push down a note that says the same thing in other words.
+5. At most two pieces per note are returned, so one long file cannot fill the answer.
+6. **Dates**: with words such as "today", "last week" or "latest" (English and Spanish), newer notes come first. The date comes from the heading, the file name or the note itself.
+
+Each result carries its file and section, so the AI can cite where something came from. When a result shares no words with the question, it is marked as a weak match to check first.
+
+New and edited notes are searchable a few seconds after you save them.
+
+## Embedding models
+
+**What they are.** An embedding model is a small neural network that turns text into a list of numbers (a vector) that stands for its meaning. ECE does this with every piece of your notes. When you search, your question becomes a vector too, and the engine finds the notes whose vectors are closest. That is how "what did we choose for storage" can find a note that only says "we are going with PostgreSQL".
+
+The better the vectors, the better the results, so this is the most important choice in the whole configuration. All of them run **100% on your computer**: no API key, no cloud call, and your text is never sent anywhere.
+
+**The three models ECE is ready for.** Set `embedding.model` in `vault/config.yaml`:
+
+| Model | Download | Vector size | Memory while searching | Speed on a laptop CPU | Best for |
+|---|---|---|---|---|---|
+| **`Qwen/Qwen3-Embedding-0.6B`** (default) | 579 MB | 1024 | about 1 GB | 1 piece per second; 0.1 s per question | Best results |
+| `ibm-granite/granite-embedding-97m-multilingual-r2` | 124 MB | 384 | about 410 MB | 19 per second; under 0.01 s per question | Large vaults and older computers |
+| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 128 MB | 384 | about 430 MB | 20 per second; under 0.01 s per question | The smallest first start (465 MB at its peak) |
+
+**How well they find things.** How often the right note was among the first five results, with the complete search (meaning and words):
+
+| | 42 direct questions | 20 questions in other words than the note | 40 rare names and codes |
+|---|---|---|---|
+| Qwen3 0.6B | 100% | 70% | 100% |
+| Granite 97M | 100% | 50% | 100% |
+| MiniLM | 95% | 45% | 100% |
+
+Measured in December 2026 on real notes in English and Spanish, against 876 passages chosen to be easy to confuse. It is a small test: use it to compare the models with each other, not as a promise for your notes. Memory is for the whole engine with a small vault; speeds are with 4 threads of a laptop processor and passages of about 900 characters.
+
+**Which one should I use?**
+
+- **Qwen3 0.6B** finds more when you ask in other words than the note uses. It is also told that your question is a question, which helps it match questions with answers. The price is the first read: about 15 minutes for every 1,000 pieces of text (a piece is up to 1,500 characters). After that only notes that change are read again.
+- **Granite 97M** reads about 19 times faster and uses less than half the memory. Start here with thousands of notes, or with less than 8 GB of memory.
+- **MiniLM** is an older, proven model with a slightly lighter first start. The tests use it.
+
+**Changing the model.** Edit that line in `vault/config.yaml` and restart the engine:
+
+```bash
+.venv/bin/python engine/omniscience.py stop
+.venv/bin/python engine/omniscience.py start
+```
+
+It notices the new model, starts a new index and reads the vault again. Your notes are not modified.
+
+**Why no PyTorch.** PyTorch takes several GB, too much just to run a small model. ECE runs the three models with ONNX Runtime and the `tokenizers` library, in compressed (quantized) versions.
+
+**Safety.** The three models are pinned in [`engine/ready_models.py`](engine/ready_models.py): one exact version and one SHA-256 fingerprint per file. A file that does not match is deleted and never loaded. Models are data; ECE does not run code that comes with a model. `OMNI_TRUST_REMOTE_CODE=1` turns that protection off for models that demand it, and there is no reason to do so with the ones above.
+
+**Other models.** Any [sentence-transformers](https://www.sbert.net) model works after installing PyTorch (several GB):
+
+```bash
+.venv/bin/pip install -r engine/requirements-power.txt
+```
+
+**For strong computers.** The same install enables two extra steps that re-order the best results: a **reranker**, a second model that reads the question next to each result, and **token-level search** (MaxSim, as in ColBERT), which compares word by word instead of one vector per piece. Both cost memory and time. See [how to turn them on](ECE-MULTI-VECTOR-UPGRADE.md).
 
 ## Privacy and security
 
@@ -256,6 +375,97 @@ The AI calls `store("...")` and the engine decides where it goes, with fixed rul
 - **Guard rails for writing**: an exact repeat is not saved twice, and a corrected fact is always saved. The REST API accepts at most 30 saves per minute from each source.
 - **Separate keys** for reading, writing and administration if you want them (see [REST API](#rest-api)).
 - `.gitignore` leaves out your notes, index, models and logs, so they do not end up in a public copy of this repository by accident.
+
+## How it is built
+
+| File | What it does | Why it exists |
+|---|---|---|
+| `vault/` | Your notes, in Markdown | You can read, edit and keep them without ECE |
+| `engine/engine.py` | Watches the vault, keeps the index, answers searches | One process for the index and the API |
+| `engine/ready_models.py`, `light_model.py`, `light_tokenizer.py` | Download, check and run the embedding model | Good search without PyTorch |
+| `engine/time_sense.py` | Reads dates in questions and notes | "Last week" has to mean last week |
+| `engine/mcp_server.py` | Connects AI programs (MCP over stdio or HTTP) | One connection that every AI understands |
+| `engine/context_state.py` | Handoff, current work and freshness | Surviving compaction |
+| `engine/memory_classifier.py`, `memory_files.py` | Choose and write the memory tier | The memory stays tidy with any AI |
+| `engine/local_guard.py` | Refuses requests from web pages | Your browser should not be a way in |
+| `engine/omniscience.py` | The command line | Start, stop, check and connect from one place |
+| `engine/config.py` | Reads `vault/config.yaml` | Settings a person can read |
+| `engine/skill_adapter.py` | Copies skills to each AI program | Write once, use everywhere |
+| `engine/history_ingester.py` | Imports old chats | Your past work counts too |
+| `engine/nightly_maintenance.py`, `link_check.py` | Cleanup, broken links, health check | Memory that does not fill up with noise |
+| `engine/sentinel.py` | Restarts the engine if it stops answering | Memory that is there when you need it |
+| `.lancedb/` | The search index | Made from your notes; can be deleted and made again |
+
+Python does the coordination; the heavy work runs in compiled code (LanceDB in Rust, ONNX Runtime in C++).
+
+**Design decisions**
+
+- **Markdown is the source of truth.** The index is only a copy for searching. If ECE disappeared tomorrow, you would still have your notes.
+- **The AI does not choose the memory tier.** Fixed rules do, so the memory stays tidy with any model.
+- **No lock-in.** Change the AI, the embedding model or the computer and keep the same vault.
+- **Two ways to connect.** On the same computer the AI starts the MCP server itself; over the network one server serves every machine.
+- **Closed by default.** The engine only listens on your own computer until you give it a key.
+
+## What the AI can do
+
+| Tool | What it does |
+|---|---|
+| `search_memory` | Search the vault by meaning, words and date |
+| `store` | Save a fact, preference or decision; the engine picks the memory tier |
+| `read_vault_file`, `list_vault`, `verify_vault_file` | Read a note, browse notes, mark a note as checked and up to date |
+| `bootstrap_agent` | Load who you are, the last handoff and the current work at the start of a session |
+| `record_handoff`, `update_working_set`, `pre_compaction_save` | Write down where the work stands before the chat ends or is summarized |
+| `freshness_report` | Show when each core file was last updated |
+| `list_skills`, `read_skill`, `resolve_skills`, `sync_skills` | Find and load the skills in your vault |
+| `register_agent`, `list_agents` | Give each AI its own private space next to the shared one |
+| `migrate_history` | Turn an exported chat history into notes |
+
+## Commands
+
+Every command starts with `.venv/bin/python engine/omniscience.py` (on Windows, `.venv\Scripts\python engine\omniscience.py`). Add `--help` to any of them to see all its options.
+
+**The engine**
+
+```bash
+.venv/bin/python engine/omniscience.py start              # start in the background
+.venv/bin/python engine/omniscience.py start --foreground # stay attached to the terminal
+.venv/bin/python engine/omniscience.py status             # is it running? how many notes?
+.venv/bin/python engine/omniscience.py logs --lines 50    # the last lines of the log
+.venv/bin/python engine/omniscience.py doctor             # check everything, with a real save and search
+.venv/bin/python engine/omniscience.py reindex            # read the whole vault again
+.venv/bin/python engine/omniscience.py stop
+```
+
+**Connecting AIs**
+
+```bash
+.venv/bin/python engine/omniscience.py setup-ai claude-code      # or claude-desktop, cursor, zed
+.venv/bin/python engine/omniscience.py setup-ai --http SERVER_IP # print the entry for another computer
+.venv/bin/python engine/omniscience.py mcp-start --key KEY       # share the memory on your network (port 8766)
+.venv/bin/python engine/omniscience.py mcp-status
+.venv/bin/python engine/omniscience.py mcp-stop
+```
+
+**Skills and old chats**
+
+```bash
+.venv/bin/python engine/omniscience.py sync-skills --list        # which skills are in the vault
+.venv/bin/python engine/omniscience.py sync-skills --dry-run     # show what would be copied
+.venv/bin/python engine/omniscience.py sync-skills               # copy them to each AI program
+.venv/bin/python engine/omniscience.py import-history FILE --provider claude --dry-run
+```
+
+**Safety net**
+
+```bash
+.venv/bin/python engine/omniscience.py backup                    # vault and index in one file
+.venv/bin/python engine/omniscience.py backup --output DIR       # choose where
+.venv/bin/python engine/omniscience.py sentinel-start            # restart the engine if it stops answering
+.venv/bin/python engine/omniscience.py sentinel-status
+.venv/bin/python engine/omniscience.py sentinel-stop
+```
+
+Backups go to `.omniscience/backups/` unless you choose another folder. Something not working? Run `doctor` first, then `logs`.
 
 ## Settings
 
@@ -272,25 +482,9 @@ The AI calls `store("...")` and the engine decides where it goes, with fixed rul
 | `privacy.private_namespaces` | `local_only` | spaces left out of searches |
 | `OMP_NUM_THREADS` (environment) | `4` | processor threads the model may use |
 
-## Commands
-
-All start with `.venv/bin/python engine/omniscience.py`:
-
-| Command | What it does |
-|---|---|
-| `start`, `stop`, `status`, `logs` | run and watch the engine |
-| `doctor` | check the installation, including a real save and search |
-| `reindex` | read the whole vault again |
-| `setup-ai` | connect an AI program |
-| `mcp-start`, `mcp-stop`, `mcp-status` | share the memory with other computers |
-| `sentinel-start`, `sentinel-stop`, `sentinel-status` | restart the engine if it stops answering |
-| `sync-skills` | copy the vault's skills to each AI program |
-| `import-history` | turn exported chats into notes |
-| `backup` | save the vault and index to one file |
-
 ## Skills
 
-A skill is a Markdown file in `vault/Skills/` with instructions an AI loads when it needs them:
+A skill is a set of instructions for a task you repeat: how you publish a release, how you like your reports, how you review code. Write it once in `vault/Skills/` and every AI can use it:
 
 ```markdown
 ---
@@ -304,7 +498,25 @@ targets: [claude, gemini, codex]
 2. Update the version number.
 ```
 
-`sync-skills` copies them to the folder each program reads (`--dry-run` shows what it would do, `--runtime claude` limits it to one). Edit them in the vault, not in the copies.
+There are two ways to use them:
+
+- **Through MCP.** The AI finds the right one for the task (`resolve_skills`) and loads it (`read_skill`). Nothing to copy.
+- **In each program's own format.** `sync-skills` copies them to the folder each program reads:
+
+```
+vault/Skills/   →   ~/.claude/skills/    Claude Code
+                →   ~/.gemini/skills/    Gemini CLI
+                →   ~/.codex/skills/     Codex
+                →   ~/.agents/skills/    shared by several agent tools
+```
+
+```bash
+.venv/bin/python engine/omniscience.py sync-skills                    # all of them
+.venv/bin/python engine/omniscience.py sync-skills --runtime claude   # only one program
+.venv/bin/python engine/omniscience.py sync-skills --reverse          # bring in skills you wrote elsewhere
+```
+
+The vault is the source: edit skills there, not in the copies.
 
 ## Import old chats
 
@@ -352,30 +564,19 @@ bash engine/install_nightly_timer.sh       # nightly check and cleanup
 
 The nightly job checks that saving and searching work, empties `vault/Cache/`, moves notes in `Archive/short/` older than 30 days to `Archive/short_expired/`, lists broken links, updates `FRESHNESS.md`, compacts the index and writes its log to `.omniscience/nightly.log`.
 
-## How it is built
+## Moving to a new computer
 
-| File | Job |
-|---|---|
-| `engine/engine.py` | watches the vault, keeps the index, answers searches |
-| `engine/ready_models.py`, `light_model.py`, `light_tokenizer.py` | run the embedding model without PyTorch |
-| `engine/time_sense.py` | dates in questions and notes |
-| `engine/local_guard.py` | keeps web pages out |
-| `engine/mcp_server.py` | connects AI programs (MCP over stdio or HTTP) |
-| `engine/omniscience.py` | the command line |
-| `engine/memory_classifier.py`, `memory_files.py` | memory tiers |
-| `engine/context_state.py` | handoff and current work |
-| `engine/skill_adapter.py` | skills for each AI program |
-| `engine/history_ingester.py` | imports old chats |
-| `engine/nightly_maintenance.py`, `link_check.py`, `sentinel.py` | upkeep |
+1. Copy the whole `eternal-context-engine` folder, with `vault/` and without `.venv`.
+2. On the new computer:
 
-Python does the coordination; the heavy work runs in compiled code (LanceDB in Rust, ONNX Runtime in C++).
+   ```bash
+   bash setup.sh
+   .venv/bin/python engine/omniscience.py start
+   ```
 
-**Design decisions**
+3. Run `setup-ai` again, because the paths have changed.
 
-- **Markdown is the source of truth.** The index is only a copy for searching. If ECE disappeared tomorrow, you would still have your notes.
-- **The AI does not choose the memory tier.** Fixed rules do, so the memory stays tidy with any model.
-- **No lock-in.** Change the AI, the embedding model or the computer and keep the same vault.
-- **Two ways to connect.** On the same computer the AI starts the MCP server itself; over the network one server serves every machine.
+The notes are the memory; everything else can be made again from them. It also works from a USB drive.
 
 ## Tests
 

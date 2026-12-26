@@ -1,11 +1,9 @@
 /* ═══════════════════════════════════════════════════════════════════════
-   ETERNAL CONTEXT ENGINE (ECE) — Obsidian Visual System
-   Adapted from the original ECE Sovereign theme for the public template.
-   Deep dark premium glassmorphic feel. Folder-colored sidebar. Tier-aware callouts.
-   Open the vault/ in Obsidian and the graph + reading view look beautiful immediately.
+   ETERNAL CONTEXT ENGINE (ECE): Obsidian visual system
+   Deep black, glass cards, one color per folder.
+   Loads nothing from the internet: Inter and JetBrains Mono are used only
+   if they are installed, otherwise the system fonts.
    ═══════════════════════════════════════════════════════════════════════ */
-
-/* ── FONT IMPORT ──────────────────────────────────────────────────────── */
 
 /* ── 1. ROOT VARIABLES ────────────────────────────────────────────────── */
 :root {
@@ -13,10 +11,7 @@
   --font-text:          'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-monospace:     'JetBrains Mono', 'Fira Code', monospace;
 
-  /* ECE Brand palette (matches frontend electric yellow + original accents) */
-  --ece-electric:       #DFFF00;
-  --ece-cyan:           #00d4ff;
-  --ece-purple:         #8B5CF6;
+  /* Brand palette */
   --cc-purple:          #8B5CF6;
   --cc-purple-mid:      #a78bfa;
   --cc-purple-light:    #c4b5fd;
@@ -32,8 +27,7 @@
   --cc-core:            #00d4ff;
   --cc-archive:         #a855f7;
   --cc-knowledge:       #4ade80;
-  --cc-skills:          #22d3ee;
-  --cc-migration:       #f59e0b;
+  --cc-skills:          #ffb020;
   --cc-templates:       #64748b;
 }
 
@@ -116,7 +110,7 @@ body.theme-dark {
 
 /* ── 4. TYPOGRAPHY ────────────────────────────────────────────────────── */
 
-/* H1 — full gradient, display weight (ECE electric accent) */
+/* H1 — full gradient, display weight */
 .theme-dark .markdown-preview-view h1,
 .theme-dark .cm-header-1 {
   font-family: var(--font-text);
@@ -124,7 +118,7 @@ body.theme-dark {
   font-weight: 900;
   line-height: 1.1;
   letter-spacing: -0.04em;
-  background: linear-gradient(115deg, #f0e8ff 0%, #c4b5fd 30%, #8B5CF6 65%, #DFFF00 100%);
+  background: linear-gradient(115deg, #f0e8ff 0%, #c4b5fd 30%, #8B5CF6 65%, #00d4ff 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -212,7 +206,7 @@ body.theme-dark {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 7. CALLOUTS — GLASSMORPHISM CARDS (perfect for memory tiers) ────── */
+/* ── 7. CALLOUTS — GLASSMORPHISM CARDS ───────────────────────────────── */
 .theme-dark .callout {
   background: linear-gradient(
     140deg,
@@ -285,16 +279,15 @@ body.theme-dark {
   border-bottom: none;
 }
 
-/* ── 8. CALLOUT TYPES (use in frontmatter or > [!type]) ──────────────── */
+/* ── 8. CALLOUT TYPES ─────────────────────────────────────────────────── */
+
 .callout[data-callout="identity"]  { --callout-color: 139, 92, 246;  --callout-icon: user; }
 .callout[data-callout="memory"]    { --callout-color: 0, 212, 255;   --callout-icon: brain; }
 .callout[data-callout="session"]   { --callout-color: 155, 89, 182;  --callout-icon: clock; }
 .callout[data-callout="cache"]     { --callout-color: 80, 80, 120;   --callout-icon: archive; }
 .callout[data-callout="knowledge"] { --callout-color: 46, 204, 113;  --callout-icon: book-open; }
 .callout[data-callout="engine"]    { --callout-color: 230, 126, 34;  --callout-icon: zap; }
-.callout[data-callout="skills"]    { --callout-color: 0, 212, 255;   --callout-icon: cpu; }
-.callout[data-callout="long_term"] { --callout-color: 74, 222, 128;  --callout-icon: archive; }
-.callout[data-callout="short_term"]{ --callout-color: 251, 191, 36;  --callout-icon: clock; }
+.callout[data-callout="skills"]    { --callout-color: 255, 176, 32;   --callout-icon: cpu; }
 
 /* ── 9. TABLES ────────────────────────────────────────────────────────── */
 .theme-dark table,
@@ -339,6 +332,9 @@ body.theme-dark {
 .theme-dark tbody tr:hover td,
 .table-view-table tr:hover td { background: rgba(139, 92, 246, 0.05); }
 
+/* Table — inline code in cells */
+.theme-dark td code { font-size: 0.85em; }
+
 /* ── 10. CODE ─────────────────────────────────────────────────────────── */
 .theme-dark code {
   font-family: var(--font-monospace);
@@ -366,7 +362,7 @@ body.theme-dark {
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 2px;
-  background: linear-gradient(90deg, #8B5CF6 0%, #00d4ff 50%, #DFFF00 100%);
+  background: linear-gradient(90deg, #8B5CF6 0%, #00d4ff 50%, #4ade80 100%);
   opacity: 0.6;
   border-radius: 10px 10px 0 0;
 }
@@ -380,7 +376,18 @@ body.theme-dark {
   line-height: 1.65;
 }
 
-/* ── 11. LINKS (wikilinks glow on hover — Obsidian graph joy) ────────── */
+.theme-dark .code-block-flair {
+  background: rgba(139, 92, 246, 0.1);
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  color: #8B5CF6;
+  border-radius: 5px;
+  font-size: 0.7em;
+  font-family: var(--font-monospace);
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+/* ── 11. LINKS ────────────────────────────────────────────────────────── */
 .theme-dark a.internal-link {
   color: #a78bfa;
   text-decoration: none;
@@ -405,7 +412,45 @@ body.theme-dark {
   border-bottom-color: #00d4ff;
 }
 
-/* ── 12. TAGS ─────────────────────────────────────────────────────────── */
+/* Unresolved link */
+.theme-dark a.internal-link.is-unresolved {
+  color: #3a3a60;
+  border-bottom-color: rgba(58, 58, 96, 0.3);
+}
+
+/* ── 12. BLOCKQUOTES ──────────────────────────────────────────────────── */
+.theme-dark blockquote {
+  border-left: 2px solid rgba(139, 92, 246, 0.4);
+  background: rgba(139, 92, 246, 0.04);
+  margin: 1em 0;
+  padding: 12px 18px;
+  border-radius: 0 8px 8px 0;
+  color: #9999c0;
+  font-style: italic;
+}
+
+/* ── 13. HORIZONTAL RULES ─────────────────────────────────────────────── */
+.theme-dark .markdown-preview-view hr {
+  border: none;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #1e1e38 30%, #1e1e38 70%, transparent);
+  margin: 2em 0;
+  position: relative;
+}
+.theme-dark .markdown-preview-view hr::after {
+  content: "◆";
+  position: absolute;
+  top: -0.6em;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.65em;
+  color: #242450;
+  background: var(--background-primary);
+  padding: 0 10px;
+  letter-spacing: 0.2em;
+}
+
+/* ── 14. TAGS ─────────────────────────────────────────────────────────── */
 .theme-dark .tag {
   background: rgba(139, 92, 246, 0.1);
   border: 1px solid rgba(139, 92, 246, 0.25);
@@ -423,90 +468,462 @@ body.theme-dark {
   border-color: rgba(139, 92, 246, 0.45);
 }
 
-/* ── 13. SIDEBAR FOLDER COLORS (the beautiful part users remember) ───── */
-.theme-dark .workspace-leaf-content[data-type="file-explorer"] {
+/* ── 15. CHECKBOXES ───────────────────────────────────────────────────── */
+.theme-dark input[type="checkbox"] {
+  border: 2px solid #2a2a4a;
+  border-radius: 4px;
+  background: transparent;
+  width: 16px;
+  height: 16px;
+  transition: all 0.15s;
+  cursor: pointer;
+}
+.theme-dark input[type="checkbox"]:checked {
+  background: #8B5CF6;
+  border-color: #8B5CF6;
+}
+.theme-dark .task-list-item.is-checked > * { color: #33334a; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   16. SIDEBAR — High contrast color system
+   Each folder = its own color zone. Files inside inherit the zone color.
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* Panel background */
+.theme-dark .workspace-leaf-content[data-type="file-explorer"],
+.theme-dark .workspace-leaf-content[data-type="search"],
+.theme-dark .workspace-leaf-content[data-type="backlink"],
+.theme-dark .workspace-leaf-content[data-type="outline"] {
   background: #040409;
 }
 
+/* Vault root label */
+.theme-dark .nav-header {
+  border-bottom: 1px solid #1a1a2e;
+  padding: 8px 10px 8px;
+  margin-bottom: 6px;
+}
+
+/* Base item styles */
+.theme-dark .nav-folder-title,
+.theme-dark .nav-file-title {
+  border-radius: 5px;
+  padding: 4px 10px;
+  transition: background 0.1s, opacity 0.1s;
+  font-size: 0.84em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+/* All file/folder text — dim by default, color overrides below */
+.theme-dark .nav-folder-title-content,
+.theme-dark .nav-file-title-content {
+  color: #8a8ab8;
+  font-weight: 500;
+}
+
+/* Collapse arrow */
+.theme-dark .nav-folder-collapse-indicator {
+  color: #28284a;
+}
+
+/* Indentation guides — colored per-section via override below */
+.theme-dark .tree-item-children {
+  border-left: 1px solid #1a1a2e;
+  margin-left: 14px;
+  padding-left: 2px;
+}
+
+/* Active file highlight */
+.theme-dark .nav-file-title.is-active {
+  background: rgba(139, 92, 246, 0.12) !important;
+}
+.theme-dark .nav-file-title.is-active .nav-file-title-content {
+  color: #e0d8ff !important;
+  font-weight: 600 !important;
+}
+
+/* Hover — slight lift */
+.theme-dark .nav-file-title:hover .nav-file-title-content {
+  opacity: 1;
+}
+.theme-dark .nav-folder-title:hover .nav-folder-title-content {
+  opacity: 1;
+}
+
+/* ── CORE — Electric Blue ─────────────────────────────────────────────── */
 .nav-folder-title[data-path="Core"],
 .nav-folder-title[data-path="vault/Core"] {
   background: rgba(0, 212, 255, 0.06) !important;
   border-left: 3px solid #00d4ff !important;
   border-radius: 0 5px 5px 0 !important;
+  margin-bottom: 2px;
 }
 .nav-folder-title[data-path="Core"] .nav-folder-title-content,
 .nav-folder-title[data-path="vault/Core"] .nav-folder-title-content {
   color: #00d4ff !important;
   font-weight: 700 !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  font-size: 0.8em !important;
+}
+.nav-folder-title[data-path="Core"] .nav-folder-collapse-indicator,
+.nav-folder-title[data-path="vault/Core"] .nav-folder-collapse-indicator {
+  color: rgba(0, 212, 255, 0.5) !important;
+}
+/* Files inside Core */
+.nav-file-title[data-path^="Core/"] .nav-file-title-content,
+.nav-file-title[data-path^="vault/Core/"] .nav-file-title-content {
+  color: #67e8f9 !important;
+}
+.nav-folder-title[data-path="Core"] + .tree-item-children,
+.nav-folder-title[data-path="vault/Core"] + .tree-item-children {
+  border-left-color: rgba(0, 212, 255, 0.18) !important;
 }
 
+/* ── ARCHIVE — Violet ─────────────────────────────────────────────────── */
 .nav-folder-title[data-path="Archive"],
 .nav-folder-title[data-path="vault/Archive"] {
   background: rgba(168, 85, 247, 0.07) !important;
   border-left: 3px solid #a855f7 !important;
   border-radius: 0 5px 5px 0 !important;
+  margin-bottom: 2px;
 }
 .nav-folder-title[data-path="Archive"] .nav-folder-title-content,
 .nav-folder-title[data-path="vault/Archive"] .nav-folder-title-content {
   color: #c084fc !important;
   font-weight: 700 !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  font-size: 0.8em !important;
+}
+.nav-folder-title[data-path="Archive"] .nav-folder-collapse-indicator,
+.nav-folder-title[data-path="vault/Archive"] .nav-folder-collapse-indicator {
+  color: rgba(168, 85, 247, 0.5) !important;
+}
+.nav-file-title[data-path^="Archive/"] .nav-file-title-content,
+.nav-file-title[data-path^="vault/Archive/"] .nav-file-title-content {
+  color: #d8b4fe !important;
+}
+.nav-folder-title[data-path="Archive"] + .tree-item-children,
+.nav-folder-title[data-path="vault/Archive"] + .tree-item-children {
+  border-left-color: rgba(168, 85, 247, 0.18) !important;
 }
 
+/* ── KNOWLEDGE — Emerald ──────────────────────────────────────────────── */
 .nav-folder-title[data-path="Knowledge"],
 .nav-folder-title[data-path="vault/Knowledge"] {
   background: rgba(74, 222, 128, 0.06) !important;
   border-left: 3px solid #4ade80 !important;
   border-radius: 0 5px 5px 0 !important;
+  margin-bottom: 2px;
 }
 .nav-folder-title[data-path="Knowledge"] .nav-folder-title-content,
 .nav-folder-title[data-path="vault/Knowledge"] .nav-folder-title-content {
   color: #4ade80 !important;
   font-weight: 700 !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  font-size: 0.8em !important;
+}
+.nav-folder-title[data-path="Knowledge"] .nav-folder-collapse-indicator,
+.nav-folder-title[data-path="vault/Knowledge"] .nav-folder-collapse-indicator {
+  color: rgba(74, 222, 128, 0.5) !important;
+}
+.nav-file-title[data-path^="Knowledge/"] .nav-file-title-content,
+.nav-file-title[data-path^="vault/Knowledge/"] .nav-file-title-content {
+  color: #86efac !important;
+}
+.nav-folder-title[data-path="Knowledge"] + .tree-item-children,
+.nav-folder-title[data-path="vault/Knowledge"] + .tree-item-children {
+  border-left-color: rgba(74, 222, 128, 0.18) !important;
 }
 
+/* ── SKILLS — Amber ────────────────────────────────────────────────────── */
 .nav-folder-title[data-path="Skills"],
 .nav-folder-title[data-path="vault/Skills"] {
-  background: rgba(34, 211, 238, 0.06) !important;
-  border-left: 3px solid #22d3ee !important;
+  background: rgba(255, 176, 32, 0.06) !important;
+  border-left: 3px solid #ffb020 !important;
   border-radius: 0 5px 5px 0 !important;
+  margin-bottom: 2px;
 }
 .nav-folder-title[data-path="Skills"] .nav-folder-title-content,
 .nav-folder-title[data-path="vault/Skills"] .nav-folder-title-content {
-  color: #22d3ee !important;
+  color: #ffb020 !important;
   font-weight: 700 !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  font-size: 0.8em !important;
+}
+.nav-folder-title[data-path="Skills"] .nav-folder-collapse-indicator,
+.nav-folder-title[data-path="vault/Skills"] .nav-folder-collapse-indicator {
+  color: rgba(255, 176, 32, 0.5) !important;
+}
+.nav-file-title[data-path^="Skills/"] .nav-file-title-content,
+.nav-file-title[data-path^="vault/Skills/"] .nav-file-title-content {
+  color: #ffd27a !important;
+}
+.nav-folder-title[data-path="Skills"] + .tree-item-children,
+.nav-folder-title[data-path="vault/Skills"] + .tree-item-children {
+  border-left-color: rgba(255, 176, 32, 0.18) !important;
 }
 
-/* HOME and DASHBOARD standout */
+/* ── TEMPLATES — Slate ────────────────────────────────────────────────── */
+.nav-folder-title[data-path="Templates"],
+.nav-folder-title[data-path="vault/Templates"] {
+  background: rgba(100, 116, 139, 0.06) !important;
+  border-left: 3px solid #64748b !important;
+  border-radius: 0 5px 5px 0 !important;
+  margin-bottom: 2px;
+}
+.nav-folder-title[data-path="Templates"] .nav-folder-title-content,
+.nav-folder-title[data-path="vault/Templates"] .nav-folder-title-content {
+  color: #94a3b8 !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  font-size: 0.8em !important;
+}
+.nav-file-title[data-path^="Templates/"] .nav-file-title-content,
+.nav-file-title[data-path^="vault/Templates/"] .nav-file-title-content {
+  color: #cbd5e1 !important;
+}
+
+/* ── ROOT FILES ───────────────────────────────────────────────────────── */
+
+/* HOME — Purple gradient glow */
 .nav-file-title[data-path="HOME.md"],
 .nav-file-title[data-path="vault/HOME.md"] {
   background: rgba(139, 92, 246, 0.1) !important;
   border: 1px solid rgba(139, 92, 246, 0.2) !important;
   border-radius: 6px !important;
+  margin-bottom: 3px !important;
 }
 .nav-file-title[data-path="HOME.md"] .nav-file-title-content,
 .nav-file-title[data-path="vault/HOME.md"] .nav-file-title-content {
   color: #c4b5fd !important;
   font-weight: 800 !important;
+  letter-spacing: 0.05em !important;
 }
 
-.nav-file-title[data-path="DASHBOARD.md"],
-.nav-file-title[data-path="vault/DASHBOARD.md"] {
+/* ARCHITECTURE — Pink */
+.nav-file-title[data-path="ARCHITECTURE.canvas"] .nav-file-title-content,
+.nav-file-title[data-path="vault/ARCHITECTURE.canvas"] .nav-file-title-content {
+  color: #f472b6 !important;
+  font-weight: 600 !important;
+}
+
+/* DASHBOARD — Cyan */
+.nav-file-title[data-path="DASHBOARD.md"] .nav-file-title-content,
+.nav-file-title[data-path="vault/DASHBOARD.md"] .nav-file-title-content {
   color: #67e8f9 !important;
   font-weight: 600 !important;
 }
 
-/* ── 14. GRAPH VIEW (tuned for the demo connected component) ─────────── */
+/* Hide .example files */
+.nav-file-title[data-path$=".example"] {
+  display: none !important;
+}
+
+/* ── 17. TAB BAR ──────────────────────────────────────────────────────── */
+.theme-dark .workspace-tab-header-container {
+  background: var(--background-secondary);
+  border-bottom: 1px solid #141428;
+  padding: 0 4px;
+}
+
+.theme-dark .workspace-tab-header {
+  border-radius: 7px 7px 0 0;
+  margin-top: 4px;
+  transition: background 0.15s;
+}
+
+.theme-dark .workspace-tab-header.is-active {
+  background: var(--background-primary);
+  border-top: 2px solid var(--cc-purple);
+  border-left: 1px solid #1e1e38;
+  border-right: 1px solid #1e1e38;
+}
+
+.theme-dark .workspace-tab-header-inner-title {
+  font-size: 0.82em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+/* ── 18. RIBBON ───────────────────────────────────────────────────────── */
+.theme-dark .side-dock-ribbon {
+  background: var(--background-secondary);
+  border-right: 1px solid #141428;
+  padding: 6px 0;
+}
+
+.theme-dark .side-dock-ribbon-action {
+  color: #2a2a50;
+  border-radius: 8px;
+  margin: 2px 5px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.theme-dark .side-dock-ribbon-action:hover {
+  color: var(--cc-purple);
+  background: rgba(139, 92, 246, 0.1);
+}
+
+.theme-dark .side-dock-ribbon-action.is-active {
+  color: var(--cc-purple-mid);
+}
+
+/* ── 19. COMMAND PALETTE ──────────────────────────────────────────────── */
+.theme-dark .prompt {
+  background: #08081c;
+  border: 1px solid #1e1e3a;
+  border-radius: 14px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(139, 92, 246, 0.1);
+  overflow: hidden;
+}
+
+.theme-dark .prompt-input-container {
+  border-bottom: 1px solid #141428;
+  padding: 12px 16px;
+}
+
+.theme-dark .prompt-input {
+  background: transparent;
+  border: none;
+  color: #e0e0f4;
+  font-size: 0.95em;
+  font-family: var(--font-text);
+}
+
+.theme-dark .suggestion-item {
+  border-radius: 6px;
+  margin: 1px 6px;
+  font-size: 0.88em;
+  transition: background 0.1s;
+}
+
+.theme-dark .suggestion-item.is-selected {
+  background: rgba(139, 92, 246, 0.12);
+  border-left: 2px solid var(--cc-purple);
+}
+
+.theme-dark .suggestion-hotkey {
+  color: #44447a;
+  font-family: var(--font-monospace);
+  font-size: 0.78em;
+}
+
+/* ── 20. MODAL ────────────────────────────────────────────────────────── */
+.theme-dark .modal-container .modal {
+  background: #08081c;
+  border: 1px solid #1e1e3a;
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7),
+              0 0 0 1px rgba(139, 92, 246, 0.08);
+}
+
+.theme-dark .modal-title {
+  font-weight: 800;
+  font-size: 1.1em;
+  color: #e0e0f4;
+}
+
+/* ── 21. STATUS BAR ───────────────────────────────────────────────────── */
+.theme-dark .status-bar {
+  background: #050510;
+  border-top: 1px solid #141428;
+  font-size: 0.73em;
+  font-family: var(--font-monospace);
+  letter-spacing: 0.02em;
+  padding: 0 12px;
+}
+
+.theme-dark .status-bar-item {
+  color: #2a2a50;
+  transition: color 0.15s;
+}
+
+.theme-dark .status-bar-item:hover { color: #6666a0; }
+
+/* ── 22. HOVER PREVIEW / POPOVER ──────────────────────────────────────── */
+.theme-dark .popover.hover-popover {
+  background: #09091e;
+  border: 1px solid #1e1e3a;
+  border-radius: 10px;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65),
+              0 0 0 1px rgba(139, 92, 246, 0.08);
+}
+
+/* ── 23. EMBEDS ───────────────────────────────────────────────────────── */
+.theme-dark .markdown-embed {
+  border: 1px solid #141428;
+  border-left: 3px solid rgba(139, 92, 246, 0.35);
+  border-radius: 0 8px 8px 0;
+  background: rgba(7, 7, 15, 0.85);
+  padding: 4px 0;
+}
+
+/* ── 24. PROPERTIES / FRONTMATTER ─────────────────────────────────────── */
+.theme-dark .metadata-container {
+  background: rgba(7, 7, 22, 0.8);
+  border: 1px solid #141428;
+  border-radius: 8px;
+  margin-bottom: 1.5em;
+  padding: 10px 14px;
+}
+
+.theme-dark .metadata-property-key {
+  color: #44447a;
+  font-size: 0.75em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-family: var(--font-monospace);
+}
+
+.theme-dark .metadata-property-value {
+  color: #9090c0;
+  font-size: 0.88em;
+}
+
+/* ── 25. SEARCH HIGHLIGHTS ────────────────────────────────────────────── */
+.theme-dark .search-highlight {
+  background: rgba(139, 92, 246, 0.28);
+  color: #e0e0ff;
+  border-radius: 3px;
+}
+
+.theme-dark .search-result-file-title {
+  color: var(--cc-purple-mid);
+  font-weight: 700;
+  font-size: 0.88em;
+}
+
+/* ── 26. NOTE BANNERS (cssclasses) ────────────────────────────────────── */
+
+/* Add cssclasses: [banner-core] etc. to frontmatter */
+.markdown-preview-view.banner-core     { border-top: 3px solid var(--cc-core); }
+.markdown-preview-view.banner-archive  { border-top: 3px solid var(--cc-archive); }
+.markdown-preview-view.banner-knowledge{ border-top: 3px solid var(--cc-knowledge); }
+.markdown-preview-view.banner-skills   { border-top: 3px solid var(--cc-skills); }
+.markdown-preview-view.banner-soul     { border-top: 3px solid var(--cc-purple); }
+
+/* ── 27. GRAPH VIEW HINTS ─────────────────────────────────────────────── */
 .theme-dark .graph-view.color-fill           { color: #8B5CF6; }
 .theme-dark .graph-view.color-fill-unresolved{ color: #1e1e3a; }
-.theme-dark .graph-view.color-fill-focused   { color: #DFFF00; }
+.theme-dark .graph-view.color-fill-focused   { color: #00d4ff; }
 .theme-dark .graph-view.color-fill-tag       { color: #4ade80; }
+.theme-dark .graph-view.color-fill-attachment{ color: #f59e0b; }
 .theme-dark .graph-view.color-line           { color: #4a4a7a; }
-.theme-dark .graph-view.color-text           { color: #d8d8f0; }
 .theme-dark .graph-view.color-text           { color: #6666a0; }
 .theme-dark .graph-view.color-fill-highlight { color: #c4b5fd; }
 .theme-dark .graph-view.color-line-highlight { color: #8B5CF6; }
+.theme-dark .graph-view.color-arrow          { color: #8B5CF6; }
 
-/* ── 15. SCROLLBARS ───────────────────────────────────────────────────── */
+/* ── 28. SCROLLBARS ───────────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
@@ -516,3 +933,36 @@ body.theme-dark {
 }
 ::-webkit-scrollbar-thumb:hover { background: #8B5CF6; }
 
+/* ── 29. SELECTION ────────────────────────────────────────────────────── */
+.theme-dark ::selection {
+  background: rgba(139, 92, 246, 0.3);
+  color: #ffffff;
+}
+
+/* ── 30. HOME HERO (cssclasses: cc-home) ─────────────────────────────── */
+.markdown-preview-view.cc-home h1 {
+  font-size: 2.8em;
+  font-weight: 900;
+  background: linear-gradient(120deg, #f0e8ff 0%, #c4b5fd 35%, #8B5CF6 65%, #00d4ff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  letter-spacing: -0.05em;
+  border: none;
+  margin-bottom: 0.15em;
+  filter: drop-shadow(0 0 30px rgba(139, 92, 246, 0.5));
+}
+
+.markdown-preview-view.cc-home h1::before { content: none; }
+
+.markdown-preview-view.cc-home h2 {
+  color: #a78bfa;
+  border-bottom: 1px solid #141428;
+  padding-bottom: 0.3em;
+  text-shadow: 0 0 16px rgba(139, 92, 246, 0.25);
+}
+
+.markdown-preview-view.cc-home h2::before { content: none; }
+
+/* The start page shows its title and cards, not its settings */
+.markdown-preview-view.cc-home .metadata-container { display: none !important; }
