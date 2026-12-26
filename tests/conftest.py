@@ -18,12 +18,10 @@ import pytest
 # module level.  The multilingual model produces larger L2 distances than
 # the English-only model, so the default floors would filter out
 # every result in a small test vault.
+os.environ.setdefault("OMNI_EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
 os.environ.setdefault("OMNI_MIN_SIMILARITY_BALANCED", "0.01")
 os.environ.setdefault("OMNI_MIN_SIMILARITY_EXPLORATORY", "0.005")
 os.environ.setdefault("OMNI_MIN_SIMILARITY_STRICT", "0.02")
-# Dedup threshold for multilingual model — L2 distances are larger,
-# so the similarity score for identical text may be slightly below 0.92.
-os.environ.setdefault("OMNI_STORE_DEDUP_THRESHOLD", "0.80")
 
 # Ensure engine/ is importable
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,7 +61,7 @@ def temp_vault(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "## systemd Installation\n\n"
         "Copy the unit file to /etc/systemd/system/ and enable it.\n"
         "The engine starts on boot and restarts on crash.\n"
-        "Logs go to journald — view with journalctl -u command-center.\n"
+        "Logs go to journald — view with journalctl -u ece.\n"
     )
     (knowledge / "search-architecture.md").write_text(
         "---\ntype: knowledge\n---\n\n# Search Architecture\n\n"

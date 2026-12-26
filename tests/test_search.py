@@ -97,9 +97,7 @@ class TestPrivateNamespaces:
         due to multilingual model distance characteristics on small test vaults.
         """
         # Verify the local_only content exists in LanceDB
-        all_rows = engine_instance.table.to_pandas()
-        local_indexed = all_rows[all_rows["namespace"] == "local_only"]
-        assert len(local_indexed) > 0, "LanceDB should contain local_only documents"
+        assert engine_instance.table.count_rows("namespace = 'local_only'") > 0, "LanceDB should contain local_only documents"
 
         # Verify the namespace filter logic doesn't exclude local_only
         # when it's explicitly in the requested namespaces

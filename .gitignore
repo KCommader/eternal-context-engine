@@ -1,0 +1,49 @@
+# Your notes stay on your machine. Only the empty templates and examples are part of the repository.
+vault/**
+!vault/
+!vault/HOME.md
+!vault/config.yaml
+!vault/Core/
+!vault/Core/*.example
+!vault/Archive/
+!vault/Archive/*.example
+!vault/Skills/
+!vault/Skills/README.md
+!vault/Knowledge/
+!vault/Knowledge/Automatic-Upgrades.md
+!vault/Knowledge/Core-Concepts.md
+!vault/Knowledge/Getting-Started.md
+!vault/Knowledge/Hardware-Profile.md
+!vault/Knowledge/Multi-Vector-Assimilation.md
+!vault/.obsidian/
+!vault/.obsidian/app.json
+!vault/.obsidian/appearance.json
+!vault/.obsidian/community-plugins.json
+!vault/.obsidian/core-plugins.json
+!vault/.obsidian/graph.json
+!vault/.obsidian/snippets/
+!vault/.obsidian/snippets/ece.css
+
+# Index, models, logs, backups
+.lancedb/
+.omniscience/
+models/
+backups/
+*.tar.gz
+
+# Keys and per-machine settings
+.env
+.env.*
+.mcp.json
+.mcp.json.before-ece
+/CLAUDE.md
+.claude/
+.cursor/
+.zed/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/

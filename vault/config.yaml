@@ -1,0 +1,27 @@
+# ECE settings. Environment variables (OMNI_*) win over this file.
+# Remove the "#" in front of a line and change its value to use it.
+
+embedding:
+  # Turns text into vectors, on your machine. Restart the engine after changing it: it reads
+  # the vault again by itself. The README compares the three.
+  model: Qwen/Qwen3-Embedding-0.6B                                    # best results
+  # model: ibm-granite/granite-embedding-97m-multilingual-r2          # large vaults, older computers
+  # model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2  # the lightest
+
+search:
+  mode: balanced                  # strict | balanced | exploratory
+  bm25_enabled: true              # exact word search next to search by meaning
+  bm25_candidates: 40
+  rerank_enabled: false           # a second model re-reads the best results: slower, needs about 1 GB more
+  query_expansion_enabled: false
+
+chunking:
+  max_chars: 1500
+  min_chars: 80
+
+memory:
+  classifier_mode: regex          # regex | llm (needs Ollama) | hybrid
+
+privacy:
+  private_namespaces:
+    - local_only                  # vault/Local/ is never returned to an AI unless it asks for it by name

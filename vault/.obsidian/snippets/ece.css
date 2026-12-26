@@ -1,0 +1,516 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   ETERNAL CONTEXT ENGINE (ECE) — Obsidian Visual System
+   Adapted from the original ECE Sovereign theme for the public template.
+   Deep dark premium glassmorphic feel. Folder-colored sidebar. Tier-aware callouts.
+   Open the vault/ in Obsidian and the graph + reading view look beautiful immediately.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── FONT IMPORT ──────────────────────────────────────────────────────── */
+
+/* ── 1. ROOT VARIABLES ────────────────────────────────────────────────── */
+:root {
+  --font-interface:     'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-text:          'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-monospace:     'JetBrains Mono', 'Fira Code', monospace;
+
+  /* ECE Brand palette (matches frontend electric yellow + original accents) */
+  --ece-electric:       #DFFF00;
+  --ece-cyan:           #00d4ff;
+  --ece-purple:         #8B5CF6;
+  --cc-purple:          #8B5CF6;
+  --cc-purple-mid:      #a78bfa;
+  --cc-purple-light:    #c4b5fd;
+  --cc-purple-dim:      rgba(139, 92, 246, 0.15);
+  --cc-cyan:            #00d4ff;
+  --cc-cyan-dim:        rgba(0, 212, 255, 0.12);
+  --cc-green:           #4ade80;
+  --cc-amber:           #f59e0b;
+  --cc-red:             #f87171;
+  --cc-pink:            #f472b6;
+
+  /* Folder colors */
+  --cc-core:            #00d4ff;
+  --cc-archive:         #a855f7;
+  --cc-knowledge:       #4ade80;
+  --cc-skills:          #22d3ee;
+  --cc-migration:       #f59e0b;
+  --cc-templates:       #64748b;
+}
+
+.theme-dark,
+body.theme-dark {
+  /* Backgrounds — deep space black */
+  --background-primary:                #07070f;
+  --background-primary-alt:            #09091a;
+  --background-secondary:              #050510;
+  --background-secondary-alt:          #040409;
+  --background-modifier-border:        #141428;
+  --background-modifier-border-hover:  #1e1e38;
+  --background-modifier-hover:         rgba(139, 92, 246, 0.06);
+  --background-modifier-active-hover:  rgba(139, 92, 246, 0.12);
+  --background-modifier-form-field:    #0b0b1e;
+  --background-modifier-form-field-highlighted: #10102a;
+  --background-modifier-success:       rgba(74, 222, 128, 0.12);
+  --background-modifier-error:         rgba(248, 113, 113, 0.12);
+
+  /* Text */
+  --text-normal:       #e0e0f4;
+  --text-muted:        #6666a0;
+  --text-faint:        #32325a;
+  --text-on-accent:    #ffffff;
+  --text-error:        #f87171;
+  --text-success:      #4ade80;
+  --text-accent:       #8B5CF6;
+  --text-accent-hover: #a78bfa;
+  --text-highlight-bg: rgba(139, 92, 246, 0.22);
+
+  /* Interactive */
+  --interactive-accent:       #8B5CF6;
+  --interactive-accent-hover: #7C3AED;
+  --interactive-normal:       #12122a;
+  --interactive-hover:        #1a1a38;
+  --interactive-accent-rgb:   139, 92, 246;
+
+  /* Nav */
+  --nav-item-color:             #55558a;
+  --nav-item-color-hover:       #c0c0e0;
+  --nav-item-color-active:      #c4b5fd;
+  --nav-item-background-hover:  rgba(139, 92, 246, 0.07);
+  --nav-item-background-active: rgba(139, 92, 246, 0.13);
+  --nav-indentation-guide-color: rgba(139, 92, 246, 0.1);
+
+  /* Tabs */
+  --tab-background-active: #09091a;
+
+  /* Scrollbar */
+  --scrollbar-bg:       transparent;
+  --scrollbar-thumb-bg: #1a1a38;
+
+  /* Caret */
+  --caret-color: #8B5CF6;
+
+  /* Canvas */
+  --canvas-background: #05050f;
+  --canvas-dot-pattern: #141428;
+}
+
+/* ── 2. GLOBAL FONT APPLICATION ───────────────────────────────────────── */
+.theme-dark,
+.theme-dark .view-content,
+.theme-dark .nav-files-container,
+.theme-dark .workspace {
+  font-family: var(--font-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ── 3. READING VIEW LAYOUT ───────────────────────────────────────────── */
+.theme-dark .markdown-preview-view {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 32px 40px 80px;
+  font-size: 15px;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
+}
+
+/* ── 4. TYPOGRAPHY ────────────────────────────────────────────────────── */
+
+/* H1 — full gradient, display weight (ECE electric accent) */
+.theme-dark .markdown-preview-view h1,
+.theme-dark .cm-header-1 {
+  font-family: var(--font-text);
+  font-size: 2.2em;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+  background: linear-gradient(115deg, #f0e8ff 0%, #c4b5fd 30%, #8B5CF6 65%, #DFFF00 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  border: none;
+  border-bottom: 1px solid rgba(139, 92, 246, 0.15);
+  padding-bottom: 0.4em;
+  margin-bottom: 0.5em;
+  filter: drop-shadow(0 0 20px rgba(139, 92, 246, 0.3));
+}
+
+/* H2 — purple, faint glow underline */
+.theme-dark .markdown-preview-view h2,
+.theme-dark .cm-header-2 {
+  font-size: 1.28em;
+  font-weight: 700;
+  color: #a78bfa;
+  letter-spacing: -0.02em;
+  margin-top: 2em;
+  margin-bottom: 0.6em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid rgba(139, 92, 246, 0.15);
+  text-shadow: 0 0 24px rgba(139, 92, 246, 0.2);
+}
+
+/* H2 section marker */
+.theme-dark .markdown-preview-view h2::before {
+  content: "// ";
+  color: rgba(139, 92, 246, 0.3);
+  font-family: var(--font-monospace);
+  font-size: 0.75em;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* H3 — cyan */
+.theme-dark .markdown-preview-view h3,
+.theme-dark .cm-header-3 {
+  font-size: 1.05em;
+  font-weight: 700;
+  color: #67e8f9;
+  letter-spacing: 0.01em;
+  margin-top: 1.5em;
+  margin-bottom: 0.4em;
+}
+
+/* H4 — label style */
+.theme-dark .markdown-preview-view h4,
+.theme-dark .cm-header-4 {
+  font-size: 0.78em;
+  font-weight: 700;
+  color: #44447a;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin-top: 1.2em;
+}
+
+/* ── 5. PARAGRAPH + BODY ──────────────────────────────────────────────── */
+.theme-dark .markdown-preview-view p {
+  color: #cccce8;
+  margin-bottom: 0.85em;
+}
+
+.theme-dark .markdown-preview-view strong {
+  color: #f0f0ff;
+  font-weight: 700;
+}
+
+.theme-dark .markdown-preview-view em {
+  color: #b0a0e0;
+  font-style: italic;
+}
+
+.theme-dark .markdown-preview-view strong em,
+.theme-dark .markdown-preview-view em strong {
+  color: #c4b5fd;
+}
+
+/* ── 6. LISTS ─────────────────────────────────────────────────────────── */
+.theme-dark .markdown-preview-view ul > li::marker {
+  color: rgba(139, 92, 246, 0.45);
+}
+.theme-dark .markdown-preview-view ol > li::marker {
+  color: rgba(0, 212, 255, 0.55);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 7. CALLOUTS — GLASSMORPHISM CARDS (perfect for memory tiers) ────── */
+.theme-dark .callout {
+  background: linear-gradient(
+    140deg,
+    rgba(7, 7, 15, 0.92) 0%,
+    rgba(var(--callout-color), 0.05) 100%
+  );
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(var(--callout-color), 0.18);
+  border-left: 3px solid rgba(var(--callout-color), 0.9);
+  border-radius: 10px;
+  padding: 0;
+  margin: 1.2em 0;
+  overflow: hidden;
+  box-shadow:
+    0 1px 0 0 rgba(255,255,255,0.03) inset,
+    0 4px 20px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(var(--callout-color), 0.06) inset;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.theme-dark .callout:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 0 rgba(255,255,255,0.04) inset,
+    0 8px 32px rgba(0, 0, 0, 0.55),
+    0 0 28px rgba(var(--callout-color), 0.08);
+}
+
+.theme-dark .callout-title {
+  background: rgba(var(--callout-color), 0.07);
+  border-bottom: 1px solid rgba(var(--callout-color), 0.1);
+  padding: 9px 16px;
+  font-family: var(--font-text);
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgb(var(--callout-color));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.theme-dark .callout-title-icon {
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.theme-dark .callout-content {
+  padding: 14px 18px 16px;
+  line-height: 1.65;
+}
+
+.theme-dark .callout-content p { color: #c4c4e4; }
+.theme-dark .callout-content li { color: #b8b8dc; }
+.theme-dark .callout-content strong { color: #e8e8ff; }
+
+.theme-dark .callout-content code {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(var(--callout-color), 0.2);
+  color: rgb(var(--callout-color));
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.87em;
+}
+
+/* Folded callout */
+.theme-dark .callout.is-collapsed .callout-title {
+  border-bottom: none;
+}
+
+/* ── 8. CALLOUT TYPES (use in frontmatter or > [!type]) ──────────────── */
+.callout[data-callout="identity"]  { --callout-color: 139, 92, 246;  --callout-icon: user; }
+.callout[data-callout="memory"]    { --callout-color: 0, 212, 255;   --callout-icon: brain; }
+.callout[data-callout="session"]   { --callout-color: 155, 89, 182;  --callout-icon: clock; }
+.callout[data-callout="cache"]     { --callout-color: 80, 80, 120;   --callout-icon: archive; }
+.callout[data-callout="knowledge"] { --callout-color: 46, 204, 113;  --callout-icon: book-open; }
+.callout[data-callout="engine"]    { --callout-color: 230, 126, 34;  --callout-icon: zap; }
+.callout[data-callout="skills"]    { --callout-color: 0, 212, 255;   --callout-icon: cpu; }
+.callout[data-callout="long_term"] { --callout-color: 74, 222, 128;  --callout-icon: archive; }
+.callout[data-callout="short_term"]{ --callout-color: 251, 191, 36;  --callout-icon: clock; }
+
+/* ── 9. TABLES ────────────────────────────────────────────────────────── */
+.theme-dark table,
+.table-view-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.88em;
+  border: 1px solid #141428;
+  border-radius: 10px;
+  overflow: hidden;
+  margin: 1.2em 0;
+}
+
+.theme-dark thead tr,
+.table-view-table tr:first-child {
+  background: rgba(139, 92, 246, 0.06);
+}
+
+.theme-dark th,
+.table-view-table th {
+  color: #44447a;
+  font-size: 0.7em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  padding: 10px 14px;
+  text-align: left;
+  border-bottom: 1px solid #141428;
+}
+
+.theme-dark td,
+.table-view-table td {
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(20, 20, 40, 0.8);
+  color: #c0c0e0;
+  vertical-align: middle;
+  transition: background 0.1s;
+}
+
+.theme-dark tr:last-child td { border-bottom: none; }
+.theme-dark tbody tr:hover td,
+.table-view-table tr:hover td { background: rgba(139, 92, 246, 0.05); }
+
+/* ── 10. CODE ─────────────────────────────────────────────────────────── */
+.theme-dark code {
+  font-family: var(--font-monospace);
+  background: rgba(0, 212, 255, 0.05);
+  color: #00d4ff;
+  border: 1px solid rgba(0, 212, 255, 0.12);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 0.87em;
+}
+
+.theme-dark pre {
+  font-family: var(--font-monospace);
+  background: #060614 !important;
+  border: 1px solid #1a1a30;
+  border-radius: 10px;
+  padding: 20px 22px;
+  overflow-x: auto;
+  position: relative;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+.theme-dark pre::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #8B5CF6 0%, #00d4ff 50%, #DFFF00 100%);
+  opacity: 0.6;
+  border-radius: 10px 10px 0 0;
+}
+
+.theme-dark pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #d0d0f0;
+  font-size: 0.9em;
+  line-height: 1.65;
+}
+
+/* ── 11. LINKS (wikilinks glow on hover — Obsidian graph joy) ────────── */
+.theme-dark a.internal-link {
+  color: #a78bfa;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(139, 92, 246, 0.2);
+  transition: color 0.15s, border-color 0.15s, text-shadow 0.15s;
+  padding-bottom: 1px;
+}
+.theme-dark a.internal-link:hover {
+  color: #ddd6fe;
+  border-bottom-color: #8B5CF6;
+  text-shadow: 0 0 10px rgba(139, 92, 246, 0.5);
+}
+
+.theme-dark a.external-link {
+  color: #67e8f9;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(0, 212, 255, 0.18);
+  transition: color 0.15s, border-color 0.15s;
+}
+.theme-dark a.external-link:hover {
+  color: #a5f3fc;
+  border-bottom-color: #00d4ff;
+}
+
+/* ── 12. TAGS ─────────────────────────────────────────────────────────── */
+.theme-dark .tag {
+  background: rgba(139, 92, 246, 0.1);
+  border: 1px solid rgba(139, 92, 246, 0.25);
+  color: #c4b5fd;
+  border-radius: 20px;
+  padding: 2px 10px;
+  font-size: 0.75em;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  transition: background 0.15s, border-color 0.15s;
+  text-decoration: none;
+}
+.theme-dark .tag:hover {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(139, 92, 246, 0.45);
+}
+
+/* ── 13. SIDEBAR FOLDER COLORS (the beautiful part users remember) ───── */
+.theme-dark .workspace-leaf-content[data-type="file-explorer"] {
+  background: #040409;
+}
+
+.nav-folder-title[data-path="Core"],
+.nav-folder-title[data-path="vault/Core"] {
+  background: rgba(0, 212, 255, 0.06) !important;
+  border-left: 3px solid #00d4ff !important;
+  border-radius: 0 5px 5px 0 !important;
+}
+.nav-folder-title[data-path="Core"] .nav-folder-title-content,
+.nav-folder-title[data-path="vault/Core"] .nav-folder-title-content {
+  color: #00d4ff !important;
+  font-weight: 700 !important;
+}
+
+.nav-folder-title[data-path="Archive"],
+.nav-folder-title[data-path="vault/Archive"] {
+  background: rgba(168, 85, 247, 0.07) !important;
+  border-left: 3px solid #a855f7 !important;
+  border-radius: 0 5px 5px 0 !important;
+}
+.nav-folder-title[data-path="Archive"] .nav-folder-title-content,
+.nav-folder-title[data-path="vault/Archive"] .nav-folder-title-content {
+  color: #c084fc !important;
+  font-weight: 700 !important;
+}
+
+.nav-folder-title[data-path="Knowledge"],
+.nav-folder-title[data-path="vault/Knowledge"] {
+  background: rgba(74, 222, 128, 0.06) !important;
+  border-left: 3px solid #4ade80 !important;
+  border-radius: 0 5px 5px 0 !important;
+}
+.nav-folder-title[data-path="Knowledge"] .nav-folder-title-content,
+.nav-folder-title[data-path="vault/Knowledge"] .nav-folder-title-content {
+  color: #4ade80 !important;
+  font-weight: 700 !important;
+}
+
+.nav-folder-title[data-path="Skills"],
+.nav-folder-title[data-path="vault/Skills"] {
+  background: rgba(34, 211, 238, 0.06) !important;
+  border-left: 3px solid #22d3ee !important;
+  border-radius: 0 5px 5px 0 !important;
+}
+.nav-folder-title[data-path="Skills"] .nav-folder-title-content,
+.nav-folder-title[data-path="vault/Skills"] .nav-folder-title-content {
+  color: #22d3ee !important;
+  font-weight: 700 !important;
+}
+
+/* HOME and DASHBOARD standout */
+.nav-file-title[data-path="HOME.md"],
+.nav-file-title[data-path="vault/HOME.md"] {
+  background: rgba(139, 92, 246, 0.1) !important;
+  border: 1px solid rgba(139, 92, 246, 0.2) !important;
+  border-radius: 6px !important;
+}
+.nav-file-title[data-path="HOME.md"] .nav-file-title-content,
+.nav-file-title[data-path="vault/HOME.md"] .nav-file-title-content {
+  color: #c4b5fd !important;
+  font-weight: 800 !important;
+}
+
+.nav-file-title[data-path="DASHBOARD.md"],
+.nav-file-title[data-path="vault/DASHBOARD.md"] {
+  color: #67e8f9 !important;
+  font-weight: 600 !important;
+}
+
+/* ── 14. GRAPH VIEW (tuned for the demo connected component) ─────────── */
+.theme-dark .graph-view.color-fill           { color: #8B5CF6; }
+.theme-dark .graph-view.color-fill-unresolved{ color: #1e1e3a; }
+.theme-dark .graph-view.color-fill-focused   { color: #DFFF00; }
+.theme-dark .graph-view.color-fill-tag       { color: #4ade80; }
+.theme-dark .graph-view.color-line           { color: #1a1a30; }
+.theme-dark .graph-view.color-text           { color: #6666a0; }
+.theme-dark .graph-view.color-fill-highlight { color: #c4b5fd; }
+.theme-dark .graph-view.color-line-highlight { color: #8B5CF6; }
+
+/* ── 15. SCROLLBARS ───────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #181830;
+  border-radius: 4px;
+  transition: background 0.2s;
+}
+::-webkit-scrollbar-thumb:hover { background: #8B5CF6; }

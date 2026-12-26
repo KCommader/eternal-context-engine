@@ -1,0 +1,3 @@
+# Optional, several GB: any other Hugging Face model, the reranker and token-level search.
+-r requirements.txt
+sentence-transformers>=5.0.0

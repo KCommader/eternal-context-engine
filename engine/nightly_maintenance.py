@@ -22,6 +22,8 @@ import urllib.request
 from pathlib import Path
 
 from context_state import ensure_state_files, refresh_freshness_report
+from link_check import write_report
+from memory_files import rollover
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DIR = ROOT / ".omniscience"
@@ -136,6 +138,60 @@ def expire_short_term(vault: Path, ttl_days: int = 30) -> int:
     return removed
 
 
+def trash_old_quarantine(db_dir: Path, keep_days: int = 7) -> int:
+    """The engine's self-heal moves crash-damaged index files to .lancedb/quarantine/<stamp>/.
+    The index can always be rebuilt from the vault, so after keep_days a quarantine folder
+    has no further use: send it to the desktop trash (recoverable), not a hard delete."""
+    qdir = db_dir / "quarantine"
+    if not qdir.exists():
+        return 0
+    cutoff = time.time() - keep_days * 86400
+    trashed = 0
+    for folder in qdir.iterdir():
+        if folder.is_dir() and folder.stat().st_mtime < cutoff:
+            r = subprocess.run(["gio", "trash", str(folder)], capture_output=True, text=True)
+            _log(f"quarantine: trashed {folder.name}" if r.returncode == 0
+                 else f"quarantine: could not trash {folder.name}: {r.stderr.strip()}")
+            trashed += r.returncode == 0
+    return trashed
+
+
+def tidy_memory(vault: Path) -> None:
+    """File new MEMORY.md entries into the monthly logs, so the startup file stays short."""
+    try:
+        _log(f"memory: filed {rollover(vault)} entries")
+    except Exception as exc:  # nothing is lost: MEMORY.md is only rewritten after a full check
+        _log(f"memory: skipped ({exc})")
+
+
+def live_index_ok(vault: Path, state: dict | None, wait_sec: int = 60) -> bool:
+    """Write a note and see whether search finds it. The engine once answered every health
+    check while silently ignoring all new notes."""
+    if not state:
+        return False
+    word = f"canary{int(time.time())}"
+    note = vault / "Knowledge" / f"{word}.md"  # searches leave Cache/ out
+    url = f"http://{state.get('host', '127.0.0.1')}:{state.get('port', 8765)}/search"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        note.write_text(f"# {word}\n\nNightly live-index check {word}: this note must be findable within a minute.\n",
+                        encoding="utf-8")
+        deadline = time.time() + wait_sec
+        while time.time() < deadline:
+            time.sleep(4)
+            body = json.dumps({"query": f"{word} live-index check", "k": 5}).encode()
+            try:
+                req = urllib.request.Request(url, body, {"content-type": "application/json"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    if any(word in r.get("path", "") for r in json.load(resp).get("results", [])):
+                        return True
+            except OSError:
+                pass
+        return False
+    finally:
+        note.unlink(missing_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Nightly maintenance")
     parser.add_argument("--python", default=sys.executable, help="Python executable")
@@ -152,11 +208,20 @@ def main() -> int:
     # 2. Engine admin cleanup (cache, temp files)
     cleanup_ok = try_admin_cleanup(_read_state())
 
+    # 2b. Quarantined index files older than a week go to the trash
+    trash_old_quarantine(vault.parent / ".lancedb")
+
     # 3. Purge vault/Cache/ (session-level noise)
     purge_cache_tier(vault)
 
     # 4. Expire old short-term memory files
     expire_short_term(vault, ttl_days=args.short_term_ttl)
+
+    # 4b. Keep MEMORY.md short, list broken links, prove that new notes become searchable
+    tidy_memory(vault)
+    _log(f"links: {write_report(vault)} broken")
+    indexing_ok = live_index_ok(vault, _read_state())
+    _log(f"live index: {'ok' if indexing_ok else 'FAILED, new notes are not searchable'}")
 
     # 5. Refresh operating-state files and the freshness snapshot
     ensure_state_files(vault)
@@ -168,8 +233,10 @@ def main() -> int:
         f"missing={freshness['counts']['missing']}"
     )
 
-    _log(f"nightly: done doctor_rc={doctor_rc} cleanup_ok={cleanup_ok}")
-    return 0 if doctor_rc == 0 else 1
+    _log(f"nightly: done doctor_rc={doctor_rc} cleanup_ok={cleanup_ok} indexing_ok={indexing_ok}")
+    # A failed cleanup means the engine was unreachable and the index was not compacted.
+    # Exit non-zero so systemd records the night as failed instead of hiding it.
+    return 0 if (doctor_rc == 0 and cleanup_ok and indexing_ok) else 1
 
 
 if __name__ == "__main__":

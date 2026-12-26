@@ -181,11 +181,6 @@ class TestNoHeadings:
         chunks = chunk_markdown(text)
         assert chunks, "Plain text should still produce chunks"
 
-    def test_short_content_filtered(self):
-        text = "Hi"
-        chunks = chunk_markdown(text)
-        assert len(chunks) == 0, "Very short content should be filtered by CHUNK_MIN_CHARS"
-
 
 class TestEmptyInputs:
     def test_empty_string(self):
@@ -193,3 +188,14 @@ class TestEmptyInputs:
 
     def test_whitespace_only(self):
         assert chunk_markdown("   \n\n   ") == []
+
+
+def test_a_short_note_is_not_lost():
+    assert "Pine Street 5" in "".join(chunk_markdown("# Dentist\n\nPine Street 5\n"))
+    assert chunk_markdown("Code: 7") == ["Code: 7"]
+    both = "".join(chunk_markdown("# Phones\n\n## Ana\n\n555-0101\n\n## Luis\n\n555-0102\n"))
+    assert "555-0101" in both and "555-0102" in both
+
+
+def test_an_empty_heading_is_not_a_piece():
+    assert chunk_markdown("# Title\n\n## Empty\n\n---\n") == []

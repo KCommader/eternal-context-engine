@@ -62,6 +62,7 @@ The AI never decides the tier — the engine's classifier does.
 """
 
 import argparse
+import hmac
 import json
 import os
 import sys
@@ -83,12 +84,15 @@ except ImportError:
     _HTTP_TRANSPORT_AVAILABLE = False
 
 sys.path.insert(0, str(Path(__file__).parent))
-from memory_classifier import classify, write_to_tier, MemoryTier
+from local_guard import LocalGuard, is_local
+from memory_classifier import MemoryTier, already_saved, classify, write_to_tier
 from context_state import (
     ACTIVE_CONTEXT_PATH,
     FRESHNESS_PATH,
     SESSION_HANDOFF_PATH,
+    atomic_write_text,
     ensure_state_files,
+    file_lock,
     read_handoff,
     read_working_set,
     record_handoff as write_session_handoff,
@@ -260,7 +264,7 @@ TOOLS = [
                 },
                 "target": {
                     "type": "string",
-                    "description": "Optional target/domain hint (e.g. 'flutter', 'react', 'web')",
+                    "description": "Optional target/domain hint (e.g. 'flutter', 'react', 'trading')",
                     "default": ""
                 },
                 "limit": {
@@ -317,7 +321,7 @@ TOOLS = [
                 },
                 "target": {
                     "type": "string",
-                    "description": "Optional delivery target (e.g. 'frontend', 'flutter', '3d', 'web')",
+                    "description": "Optional delivery target (e.g. 'frontend', 'flutter', '3d', 'trading')",
                     "default": ""
                 },
                 "limit": {
@@ -390,7 +394,7 @@ TOOLS = [
                 },
                 "target": {
                     "type": "string",
-                    "description": "Optional domain target (e.g. 'frontend', 'flutter', '3d', 'web')",
+                    "description": "Optional domain target (e.g. 'frontend', 'flutter', '3d', 'trading')",
                     "default": ""
                 },
                 "reason": {
@@ -605,11 +609,12 @@ def _write_registry(data: dict) -> None:
     try:
         import yaml
         _REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _REGISTRY_PATH.write_text(
-            "# ECE Agent Registry — auto-managed, do not edit by hand\n"
-            + yaml.dump(data, default_flow_style=False, allow_unicode=True),
-            encoding="utf-8",
-        )
+        with file_lock(_REGISTRY_PATH):
+            atomic_write_text(
+                _REGISTRY_PATH,
+                "# ECE Agent Registry — auto-managed, do not edit by hand\n"
+                + yaml.dump(data, default_flow_style=False, allow_unicode=True),
+            )
     except Exception:
         pass
 META_TOOL_TRIGGERS = {
@@ -994,11 +999,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             ts = _dt.utcnow().isoformat()
             with target.open("a", encoding="utf-8") as f:
                 f.write(f"- [{ts}] [source={source}] — {content}\n")
-            try:
-                async with httpx.AsyncClient(timeout=3) as client:
-                    await client.post(f"{ENGINE_URL}/admin/reindex", headers=_headers())
-            except Exception:
-                pass
+            # No reindex call: the engine's file watcher indexes this file within seconds.
             return (
                 f"Stored in **agent private memory** ({safe_id}).\n"
                 f"Namespace: agent_{safe_id}\n"
@@ -1009,6 +1010,8 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
         tier = result.tier
 
         try:
+            if already_saved(content, tier, VAULT_PATH, result.category):
+                return "Already saved: this exact text is in memory. Nothing was added."
             target = write_to_tier(
                 content=content,
                 tier=tier,
@@ -1016,14 +1019,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 category=result.category,
                 source=source
             )
-            try:
-                async with httpx.AsyncClient(timeout=3) as client:
-                    await client.post(
-                        f"{ENGINE_URL}/admin/reindex",
-                        headers=_headers()
-                    )
-            except Exception:
-                pass
+            # No reindex call: the engine's file watcher indexes this file within seconds.
 
             tier_label = {
                 MemoryTier.CACHE: "cache (clears tonight)",
@@ -1192,7 +1188,8 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
         # Write personality if provided
         if personality:
             soul_path = agent_dir / "SOUL.md"
-            soul_path.write_text(personality, encoding="utf-8")
+            with file_lock(soul_path):
+                atomic_write_text(soul_path, personality)
 
         # Update registry
         registry = _read_registry()
@@ -1244,17 +1241,17 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
         agent_dir = VAULT_PATH / "Agents" / agent_id
         agent_dir.mkdir(parents=True, exist_ok=True)
 
-        content = (
-            f"# Last Session Snapshot\n\n"
-            f"saved_at: {now}\n"
-            f"agent_id: {agent_id}\n\n"
-            f"## Context Summary\n\n{context_summary}\n\n"
-        )
+        section = f"## Snapshot {now}\n\n### Context Summary\n\n{context_summary}\n"
         if next_actions:
-            content += f"## Next Actions\n\n{next_actions}\n"
+            section += f"\n### Next Actions\n\n{next_actions}\n"
 
+        # Append, never overwrite: this file holds the agent's whole session history.
         snapshot_path = agent_dir / "LAST_SESSION.md"
-        snapshot_path.write_text(content, encoding="utf-8")
+        with file_lock(snapshot_path):
+            old = snapshot_path.read_text(encoding="utf-8") if snapshot_path.exists() else ""
+            if not old.strip():
+                old = f"# Last Session Snapshots ({agent_id})\n"
+            atomic_write_text(snapshot_path, old.rstrip() + "\n\n" + section)
 
         # Update last_seen in registry
         registry = _read_registry()
@@ -1622,15 +1619,23 @@ async def run_http(port: int) -> None:
         )
         sys.exit(1)
 
+    # Without a key only this machine can connect: the vault is private.
+    host = os.environ.get("OMNI_MCP_HOST") or ("0.0.0.0" if MCP_KEY else "127.0.0.1")
+    if not MCP_KEY and not is_local(host):
+        print(f"ERROR: listening on {host} without a key would show the vault to the whole network.\n"
+              "Set OMNI_MCP_KEY (or mcp-start --key).", file=sys.stderr)
+        sys.exit(1)
+
     app = FastAPI(title="ECE MCP", version=SERVER_VERSION)
+    app.add_middleware(LocalGuard, check_host=is_local(host))
 
     def _verify_auth(authorization: str | None) -> None:
         """Enforce Bearer token when OMNI_MCP_KEY is set. Open mode if not set."""
         if not MCP_KEY:
-            return  # No key configured — open mode (local network only, no internet)
+            return  # No key: run_http only listens on this machine
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="Authorization header required")
-        if authorization[len("Bearer "):] != MCP_KEY:
+        if not hmac.compare_digest(authorization[len("Bearer "):].encode(), MCP_KEY.encode()):
             raise HTTPException(status_code=403, detail="Invalid token")
 
     @app.post("/mcp")
@@ -1651,12 +1656,12 @@ async def run_http(port: int) -> None:
         return JSONResponse({"status": "ok", "server": SERVER_NAME, "version": SERVER_VERSION})
 
     print(f"ECE MCP — HTTP transport")
-    print(f"Listening on http://0.0.0.0:{port}/mcp")
-    print(f"Auth: {'enabled (OMNI_MCP_KEY set)' if MCP_KEY else 'OPEN — set OMNI_MCP_KEY to secure'}")
+    print(f"Listening on http://{host}:{port}/mcp")
+    print(f"Auth: {'enabled (OMNI_MCP_KEY set)' if MCP_KEY else 'none, this machine only (set OMNI_MCP_KEY to open it to your network)'}")
     print(f"Vault: {VAULT_PATH}")
     print(f"Engine: {ENGINE_URL}")
 
-    config = uvicorn.Config(app, host=os.environ.get("OMNI_MCP_HOST", "0.0.0.0"), port=port, log_level="warning")
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
     server = uvicorn.Server(config)
     await server.serve()
 

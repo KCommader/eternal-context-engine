@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Command Center AI — one-time setup
+# Eternal Context Engine (ECE) — one-time setup (template)
 # Run once after cloning. After that: python engine/omniscience.py start
 #
 # Usage:
@@ -7,6 +7,7 @@
 #
 # Options:
 #   PYTHON=python3.12 bash setup.sh    # pick Python version
+#   bash setup.sh --install-service    # also start ECE at every login (Linux, systemd)
 
 set -euo pipefail
 
@@ -14,7 +15,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON="${PYTHON:-python3}"
 
 echo ""
-echo "  Command Center AI — Setup"
+echo "  Eternal Context Engine (ECE) — Setup"
 echo "  ========================="
 echo ""
 
@@ -39,7 +40,7 @@ echo "      Python dependencies installed"
 echo "[2/2] Vault..."
 
 VAULT="$ROOT/vault"
-for DIR in Core Archive Knowledge; do
+for DIR in Core Archive Knowledge Skills; do
   mkdir -p "$VAULT/$DIR"
 done
 
@@ -74,3 +75,7 @@ echo ""
 echo "  4. Connect your AI via MCP or REST API:"
 echo "     See README.md for connection options."
 echo ""
+
+if [[ "${1:-}" == "--install-service" ]]; then
+  bash "$ROOT/engine/install_autostart.sh"
+fi

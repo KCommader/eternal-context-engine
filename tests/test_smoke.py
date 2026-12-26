@@ -81,41 +81,22 @@ class TestFullPipeline:
 
     def test_bm25_and_vocab_indexes_built(self, engine_instance):
         """BM25 and vocabulary indexes should be populated after indexing."""
-        # BM25 index may not build if rank_bm25 isn't installed,
-        # so check conditionally.
-        try:
-            from rank_bm25 import BM25Okapi
-            assert len(engine_instance._bm25_ids) > 0, "BM25 index should have entries"
-        except ImportError:
-            pytest.skip("rank_bm25 not installed")
-
+        assert len(engine_instance._bm25_ids) > 0, "BM25 index should have entries"
         assert len(engine_instance._vocab_tokens) > 0, "Vocabulary index should have tokens"
 
-    def test_dedup_prevents_duplicate_storage(self, engine_instance):
-        """Storing the same content twice should be caught by dedup.
-
-        Note: The classifier prepends timestamps/tags to stored content,
-        so raw-text dedup won't match. Instead we verify the rate limiter
-        catches rapid successive stores from the same source.
-        """
+    def test_only_an_exact_repeat_is_skipped(self, engine_instance):
+        """A corrected fact looks almost the same as the old one and must be saved."""
         from engine import CaptureRequest
 
-        text = "Dedup test unique content: this exact sentence should only be stored once in the vault memory system."
+        def save(text):
+            return engine_instance.capture(CaptureRequest(text=text, source="pytest_repeat"))["status"]
 
-        req1 = CaptureRequest(text=text, namespace="test", tag="dedup", source="pytest_dedup")
-        result1 = engine_instance.capture(req1)
-        assert result1["status"] in ("captured", "duplicate_skipped"), (
-            f"First store should succeed or dedup, got: {result1}"
-        )
-
-        # Second store with identical text — may be captured or deduped
-        # depending on how the classifier stores it (with metadata).
-        # At minimum, the rate limiter should eventually kick in.
-        req2 = CaptureRequest(text=text, namespace="test", tag="dedup", source="pytest_dedup")
-        result2 = engine_instance.capture(req2)
-        assert result2["status"] in ("captured", "duplicate_skipped", "rate_limited"), (
-            f"Second store should be captured, deduped, or rate-limited, got: {result2}"
-        )
+        assert save("The plumber charges 45 dollars an hour and works on weekends") == "captured"
+        assert save("The plumber charges 55 dollars an hour and works on weekends") == "captured"
+        assert save("The plumber charges 55 dollars an hour and works on weekends ") == "duplicate_skipped"
+        assert save("works on weekends") == "captured"
+        assert save("Remember this: first line (a+b)\nsecond line") == "captured"
+        assert save("Remember this: first line (a+b)\nsecond line") == "duplicate_skipped"
 
     def test_deleted_file_leaves_the_index(self, engine_instance, temp_vault):
         note = temp_vault / "Knowledge" / "zz-temporary-quokka.md"

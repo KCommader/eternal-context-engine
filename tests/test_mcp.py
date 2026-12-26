@@ -43,7 +43,7 @@ def jsonrpc_handler(_patch_env):
 
 class TestInitialize:
     def test_returns_capabilities(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({
                 "jsonrpc": "2.0", "id": 1, "method": "initialize",
                 "params": {
@@ -58,11 +58,11 @@ class TestInitialize:
         result = resp["result"]
         assert result["protocolVersion"] == "2024-11-05"
         assert "tools" in result["capabilities"]
-        assert result["serverInfo"]["name"] == "command-center"
+        assert result["serverInfo"]["name"] == "ece"
 
     def test_version_from_single_source(self, jsonrpc_handler):
         from __version__ import __version__
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({
                 "jsonrpc": "2.0", "id": 2, "method": "initialize",
                 "params": {"protocolVersion": "2024-11-05", "capabilities": {},
@@ -74,7 +74,7 @@ class TestInitialize:
 
 class TestToolsList:
     def test_returns_tools(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}})
         )
         tools = resp["result"]["tools"]
@@ -86,7 +86,7 @@ class TestToolsList:
         assert "bootstrap_agent" in names
 
     def test_tool_schema_has_required_fields(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}})
         )
         for tool in resp["result"]["tools"]:
@@ -97,7 +97,7 @@ class TestToolsList:
 
 class TestResourcesList:
     def test_returns_resources(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({"jsonrpc": "2.0", "id": 5, "method": "resources/list", "params": {}})
         )
         assert "resources" in resp["result"]
@@ -105,7 +105,7 @@ class TestResourcesList:
 
 class TestNotifications:
     def test_initialized_returns_none(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
         )
         assert resp is None
@@ -113,7 +113,7 @@ class TestNotifications:
 
 class TestUnknownMethod:
     def test_returns_error(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({"jsonrpc": "2.0", "id": 99, "method": "nonexistent", "params": {}})
         )
         assert "error" in resp
@@ -138,7 +138,7 @@ class TestToolCalls:
             mock_client.post = AsyncMock(return_value=mock_response)
             mock_client_cls.return_value = mock_client
 
-            resp = asyncio.get_event_loop().run_until_complete(
+            resp = asyncio.run(
                 jsonrpc_handler({
                     "jsonrpc": "2.0", "id": 10, "method": "tools/call",
                     "params": {"name": "search_memory", "arguments": {"query": "test"}}
@@ -148,7 +148,7 @@ class TestToolCalls:
             assert "content" in resp["result"]
 
     def test_list_vault(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({
                 "jsonrpc": "2.0", "id": 11, "method": "tools/call",
                 "params": {"name": "list_vault", "arguments": {}}
@@ -157,7 +157,7 @@ class TestToolCalls:
         assert resp["result"]["isError"] is False
 
     def test_read_vault_file(self, jsonrpc_handler):
-        resp = asyncio.get_event_loop().run_until_complete(
+        resp = asyncio.run(
             jsonrpc_handler({
                 "jsonrpc": "2.0", "id": 12, "method": "tools/call",
                 "params": {"name": "read_vault_file", "arguments": {"path": "Core/USER.md"}}
@@ -183,7 +183,7 @@ class TestHTTPTransport:
         from fastapi import FastAPI, Request, HTTPException as FastHTTPException
         from fastapi.responses import JSONResponse as FastJSONResponse
 
-        app = FastAPI(title="Command Center MCP Test")
+        app = FastAPI(title="ECE MCP Test")
 
         @app.post("/mcp")
         async def mcp_endpoint(request: Request) -> FastJSONResponse:
@@ -215,7 +215,7 @@ class TestHTTPTransport:
         })
         assert resp.status_code == 200
         data = resp.json()
-        assert data["result"]["serverInfo"]["name"] == "command-center"
+        assert data["result"]["serverInfo"]["name"] == "ece"
 
     def test_mcp_tools_list_over_http(self, http_client):
         resp = http_client.post("/mcp", json={

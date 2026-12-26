@@ -1,10 +1,10 @@
 {
   "mcpServers": {
-    "command-center": {
+    "ece": {
       "command": "python",
-      "args": ["/ABSOLUTE/PATH/TO/Command-Center-AI/engine/mcp_server.py"],
+      "args": ["/ABSOLUTE/PATH/TO/ECE/engine/mcp_server.py"],
       "env": {
-        "OMNI_VAULT_PATH": "/ABSOLUTE/PATH/TO/Command-Center-AI/vault",
+        "OMNI_VAULT_PATH": "/ABSOLUTE/PATH/TO/ECE/vault",
         "OMNI_ENGINE_URL": "http://127.0.0.1:8765",
         "OMNI_API_KEY": ""
       }

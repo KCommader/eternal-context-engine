@@ -1,10 +1,47 @@
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+@contextmanager
+def file_lock(path: Path):
+    """Exclusive lock shared by every process writing `path` (several AIs write the same vault files)."""
+    lock = path.with_name(f".{path.name}.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write via temp file + rename, so a crash or power loss never leaves a half-written or empty file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 ACTIVE_CONTEXT_PATH = "Core/ACTIVE_CONTEXT.md"
 SESSION_HANDOFF_PATH = "Core/SESSION_HANDOFF.md"
@@ -110,7 +147,8 @@ def write_markdown(vault: Path, relative_path: str, metadata: dict[str, Any], bo
         raise PermissionError("Path traversal not allowed")
     full_path.parent.mkdir(parents=True, exist_ok=True)
     text = _frontmatter_text(metadata).rstrip() + "\n\n" + body.rstrip() + "\n"
-    full_path.write_text(text, encoding="utf-8")
+    with file_lock(full_path):
+        atomic_write_text(full_path, text)
     return full_path
 
 
@@ -164,7 +202,7 @@ def ensure_state_files(vault: Path) -> list[Path]:
                 "status": "active",
                 "last_verified": now,
                 "review_after_days": 3,
-                "updated_by": "command-center",
+                "updated_by": "ece",
                 "active_project": "",
                 "active_mission": "",
             },
@@ -193,7 +231,7 @@ def ensure_state_files(vault: Path) -> list[Path]:
                 "status": "active",
                 "last_verified": now,
                 "review_after_days": 2,
-                "updated_by": "command-center",
+                "updated_by": "ece",
             },
             (
                 "# Session Handoff\n\n"
@@ -216,7 +254,7 @@ def ensure_state_files(vault: Path) -> list[Path]:
                 "status": "active",
                 "last_verified": now,
                 "review_after_days": 1,
-                "updated_by": "command-center",
+                "updated_by": "ece",
             },
             (
                 "# Freshness Report\n\n"
@@ -470,7 +508,7 @@ def refresh_freshness_report(
                 "status": "active",
                 "last_verified": utc_now_iso(),
                 "review_after_days": int(next_metadata.get("review_after_days", 1) or 1),
-                "updated_by": "nightly-maintenance" if write else "command-center",
+                "updated_by": "nightly-maintenance" if write else "ece",
             }
         )
         write_markdown(vault, FRESHNESS_PATH, next_metadata, markdown)

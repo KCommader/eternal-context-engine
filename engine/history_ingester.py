@@ -3,11 +3,10 @@ History Ingester
 ================
 Parse conversation exports from Claude, ChatGPT, and Gemini.
 Extract everything with lasting value. Discard noise.
-Store to the Command Center vault and index in LanceDB.
+Store as notes in the vault; the engine indexes them.
 
 Usage:
-    python -m engine.history_ingester <export_file_or_dir> --provider <claude|gpt|gemini>
-    python -m engine.history_ingester --help
+    python engine/omniscience.py import-history <export_file_or_dir> --provider <claude|gpt|gemini>
 
 Providers:
     claude   — conversations.json from claude.ai → Settings → Export Data
@@ -340,7 +339,7 @@ def should_keep_conversation(conv: Conversation) -> bool:
 
 # ── Project / goal extractor ──────────────────────────────────────────────────
 #
-# Company / brand-specific keywords are intentionally NOT hardcoded in this public
+# Personal and brand-specific keywords are intentionally NOT hardcoded in this public
 # file. They are loaded at runtime from a local-only file (if present) so that
 # sensitive project names never appear in the public repository.
 
@@ -503,24 +502,6 @@ def update_project_map(projects: dict[str, list[str]], vault: Path) -> list[Path
 
 # ── Index written files ────────────────────────────────────────────────────────
 
-def index_files(files: list[Path], vault: Path, verbose: bool = True) -> int:
-    """Index newly written vault files into LanceDB."""
-    try:
-        from engine.engine import OmniscienceEngine
-        engine = OmniscienceEngine(vault=vault)
-        count = 0
-        for f in files:
-            n = engine.index_file(f, quiet=not verbose, force=True, persist_manifest=False, invalidate_cache=False)
-            count += n
-        engine._save_manifest()
-        engine._invalidate_query_cache()
-        return count
-    except Exception as e:
-        if verbose:
-            print(f"  ⚠️  Indexing skipped: {e}")
-        return 0
-
-
 # ── Main ingestion pipeline ────────────────────────────────────────────────────
 
 def ingest(
@@ -529,7 +510,6 @@ def ingest(
     vault: Path = _DEFAULT_VAULT,
     dry_run: bool = False,
     verbose: bool = True,
-    skip_index: bool = False,
     limit: int = 0,          # 0 = no limit
 ) -> dict:
     """
@@ -614,16 +594,8 @@ def ingest(
             for proj_name in sorted(project_map.keys()):
                 print(f"      {proj_name} ({len(project_map[proj_name])} conversations)")
 
-    # ── Index ─────────────────────────────────────────────────────────────────
-    all_files = written_files + proj_files
-    if not skip_index and all_files:
-        if verbose:
-            print(f"\n🔢 Indexing {len(all_files)} files into LanceDB...")
-        chunks = index_files(all_files, vault, verbose=False)
-        if verbose:
-            print(f"  ✅ Indexed {chunks} chunks")
-    elif skip_index and verbose:
-        print(f"\n⏭️  Skipping index (--skip-index). Run `omniscience reindex` later.")
+    if written_files and verbose:
+        print("\n🔢 The engine adds the new notes to search by itself: now if it is running, or when it starts.")
 
     stats = {
         "total": len(all_conversations),
@@ -651,27 +623,24 @@ def ingest(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Import AI conversation history into the Command Center vault.",
+        description="Import AI conversation history into the ECE vault.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   # Import Claude history export
-  python -m engine.history_ingester ~/Downloads/claude_export/conversations.json --provider claude
+  python engine/omniscience.py import-history ~/Downloads/claude_export/conversations.json --provider claude
 
   # Import ChatGPT history
-  python -m engine.history_ingester ~/Downloads/chatgpt_export/conversations.json --provider gpt
+  python engine/omniscience.py import-history ~/Downloads/chatgpt_export/conversations.json --provider gpt
 
   # Import Gemini Takeout (directory or single file)
-  python -m engine.history_ingester ~/Downloads/Takeout/Gemini\\ Apps\\ Activity/ --provider gemini
+  python engine/omniscience.py import-history ~/Downloads/Takeout/Gemini\\ Apps\\ Activity/ --provider gemini
 
   # Dry run — see what would be imported without writing anything
-  python -m engine.history_ingester conversations.json --provider claude --dry-run
-
-  # Import but skip LanceDB indexing (index manually later)
-  python -m engine.history_ingester conversations.json --provider gpt --skip-index
+  python engine/omniscience.py import-history conversations.json --provider claude --dry-run
 
   # Limit to first 100 conversations (useful for testing)
-  python -m engine.history_ingester conversations.json --provider claude --limit 100
+  python engine/omniscience.py import-history conversations.json --provider claude --limit 100
         """
     )
     parser.add_argument("source", type=Path, help="Path to export file or directory")
@@ -682,8 +651,6 @@ Examples:
                         help="Vault directory (default: auto-detected)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Show what would be imported without writing anything")
-    parser.add_argument("--skip-index", action="store_true",
-                        help="Write files but skip LanceDB indexing (index manually later)")
     parser.add_argument("--limit", type=int, default=0,
                         help="Only process first N conversations (0 = all)")
     parser.add_argument("--quiet", "-q", action="store_true",
@@ -701,7 +668,6 @@ Examples:
         vault=args.vault,
         dry_run=args.dry_run,
         verbose=not args.quiet,
-        skip_index=args.skip_index,
         limit=args.limit,
     )
 

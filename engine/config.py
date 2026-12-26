@@ -33,7 +33,6 @@ YAML format (vault/config.yaml):
     memory:
       classifier_mode: regex   # regex | llm | hybrid (v1.9.0+)
       store_rate_limit: 30
-      store_dedup_threshold: 0.92
 
     privacy:
       private_namespaces:
@@ -73,7 +72,6 @@ _YAML_TO_ENV: dict[str, str] = {
     "chunking.min_chars":                "OMNI_CHUNK_MIN_CHARS",
     "memory.classifier_mode":            "OMNI_CLASSIFIER_MODE",
     "memory.store_rate_limit":           "OMNI_STORE_RATE_LIMIT",
-    "memory.store_dedup_threshold":      "OMNI_STORE_DEDUP_THRESHOLD",
     "embedding.query_prefix":            "OMNI_EMBED_QUERY_PREFIX",
     "embedding.document_prefix":         "OMNI_EMBED_DOCUMENT_PREFIX",
     "reindex.throttle_ms":               "OMNI_REINDEX_THROTTLE_MS",

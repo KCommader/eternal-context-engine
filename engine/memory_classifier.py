@@ -94,6 +94,9 @@ FORCE_CACHE = [
 ]
 
 
+# Up to this many words a text can be session noise; longer texts were written to be kept.
+SHORT_REMARK_WORDS = 12
+
 # ─── Classifier ───────────────────────────────────────────────────────────────
 
 def classify(content: str) -> ClassificationResult:
@@ -115,8 +118,11 @@ def classify(content: str) -> ClassificationResult:
                 reason=f"Force-long-term keyword matched: {pattern}"
             )
 
+    # Throwaway words only mean "throwaway" in a short remark. A saved decision that
+    # happens to mention a test or a scratch file is not noise.
+    words = len(text.split())
     for pattern in FORCE_CACHE:
-        if re.search(pattern, text, re.IGNORECASE):
+        if words <= SHORT_REMARK_WORDS and re.search(pattern, text, re.IGNORECASE):
             return ClassificationResult(
                 tier=MemoryTier.CACHE,
                 category="noise",
@@ -130,7 +136,6 @@ def classify(content: str) -> ClassificationResult:
     ca_score, ca_cat, ca_reason = _score_patterns(text, CACHE_PATTERNS)
 
     # Length signal: very short content is likely cache noise
-    words = len(text.split())
     if words < 4:
         ca_score = max(ca_score, 0.7)
 
@@ -138,6 +143,10 @@ def classify(content: str) -> ClassificationResult:
     if words > 30 and text.count(".") > 2:
         lt_score = max(lt_score, 0.5)
         st_score = max(st_score, 0.45)
+
+    # The cache is deleted every night: anything longer than a remark is kept at least 30 days.
+    if words > SHORT_REMARK_WORDS:
+        ca_score = 0.0
 
     # Decide
     best = max(lt_score, st_score, ca_score)
@@ -214,6 +223,19 @@ def tier_to_vault_path(tier: MemoryTier, vault: Path, category: str = "") -> Pat
         return archive_dir / "MEMORY.md"
 
     raise ValueError(f"Unknown tier: {tier}")
+
+
+def already_saved(content: str, tier: MemoryTier, vault: Path, category: str = "") -> bool:
+    """True when this exact text is already an entry of the file it would be added to.
+
+    Exact on purpose. A comparison by meaning calls "costs 45" and "costs 55" the same, and
+    would throw away the correction."""
+    target = tier_to_vault_path(tier, vault, category)
+    if not target.exists():
+        return False
+    stamp = r"^(?:- )?\[[^\]\n]*\] (?:— [^—\n]* — |\[[^\]\n]*\] )"
+    entry = re.compile(stamp + re.escape(content.strip()) + r"\s*$", re.M | re.I)
+    return entry.search(target.read_text(encoding="utf-8", errors="ignore")) is not None
 
 
 def write_to_tier(content: str, tier: MemoryTier, vault: Path, category: str = "", source: str = "ai") -> Path:

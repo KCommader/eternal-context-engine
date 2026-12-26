@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Command Center AI as a systemd user service that starts on login.
+# Install ECE as a systemd user service that starts on login.
 # No root required — installs to ~/.config/systemd/user/
 #
 # Usage:
@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY_BIN="${PY_BIN:-$ROOT/.venv/bin/python}"
 VAULT="${VAULT:-$ROOT/vault}"
 SYSTEMD_USER_DIR="${HOME}/.config/systemd/user"
-SERVICE_NAME="command-center.service"
+SERVICE_NAME="ece.service"
 
 if [[ ! -x "$PY_BIN" ]]; then
   echo "Python binary not found/executable: $PY_BIN" >&2
@@ -32,14 +32,13 @@ mkdir -p "$SYSTEMD_USER_DIR"
 
 cat > "${SYSTEMD_USER_DIR}/${SERVICE_NAME}" <<EOF
 [Unit]
-Description=Command Center AI — Eternal Memory Engine
+Description=ECE — Eternal Memory Engine
 After=network.target
 
 [Service]
-Type=forking
+Type=simple
 WorkingDirectory=${ROOT}
-ExecStart=${PY_BIN} ${ROOT}/engine/omniscience.py start --vault ${VAULT}
-ExecStop=${PY_BIN} ${ROOT}/engine/omniscience.py stop
+ExecStart="${PY_BIN}" "${ROOT}/engine/omniscience.py" start --foreground --vault "${VAULT}"
 Restart=on-failure
 RestartSec=10
 
@@ -51,7 +50,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now "${SERVICE_NAME}"
 
 echo ""
-echo "Command Center AI auto-start installed."
+echo "ECE auto-start installed."
 echo "Engine starts automatically on login."
 echo ""
 echo "Manage with:"

@@ -26,6 +26,7 @@ import argparse
 import importlib
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -94,6 +95,28 @@ def _wait_for_exit(pid: int, timeout_sec: float) -> bool:
     return not _is_process_running(pid)
 
 
+def _health(state: dict[str, Any]) -> dict[str, Any] | None:
+    """What the engine says about itself, or None while it is not answering."""
+    import urllib.request
+
+    host = state.get("host", DEFAULT_HOST)
+    host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    try:
+        with urllib.request.urlopen(f"http://{host}:{state.get('port', DEFAULT_PORT)}/health", timeout=3) as resp:
+            return json.loads(resp.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _print_progress(state: dict[str, Any]) -> None:
+    health = _health(state)
+    if health is None:
+        print("Not answering yet: it is loading (the first time it also downloads the model).")
+        print("See how it goes with: omniscience.py status")
+    else:
+        print(f"Ready: {health.get('files', 0)} notes in the index")
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     state = _read_state()
     if state and _is_process_running(int(state.get("pid", 0))):
@@ -122,8 +145,14 @@ def cmd_start(args: argparse.Namespace) -> int:
     except Exception:
         pass  # YAML config is optional — fall through to env vars / defaults
 
+    # Lets Linux take unused memory back; without these the engine keeps several hundred MB more.
+    os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+    os.environ.setdefault("ARROW_DEFAULT_MEMORY_POOL", "system")
+    os.environ.setdefault("OMP_NUM_THREADS", str(min(4, os.cpu_count() or 1)))
+
     cmd = [
         args.python,
+        "-u",  # write the log as things happen
         str(ENGINE_SCRIPT),
         "--vault",
         str(vault),
@@ -178,10 +207,38 @@ def cmd_start(args: argparse.Namespace) -> int:
     }
     _write_state(state)
 
+    # Wait a little for it to answer, so that "started" means it works.
+    deadline = time.monotonic() + 20
+    while proc.poll() is None and time.monotonic() < deadline and _health(state) is None:
+        time.sleep(0.5)
+    if proc.poll() is not None:
+        _remove_state()
+        print("Engine failed to start. The end of its log:")
+        print("\n".join(LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()[-12:]))
+        return 1
+
     print(f"Engine started (pid={proc.pid})")
+    _print_progress(state)
     print(f"Endpoint: http://{args.host}:{args.port}")
     print(f"Log: {LOG_FILE}")
     return 0
+
+
+def cmd_reindex(args: argparse.Namespace) -> int:
+    """Read the whole vault again, e.g. after changing the embedding model."""
+    import urllib.error
+    import urllib.request
+
+    state = _read_state() or {}
+    url = f"http://{state.get('host', DEFAULT_HOST)}:{state.get('port', DEFAULT_PORT)}/admin/reindex?force=true"
+    headers = {"Authorization": f"Bearer {os.environ['OMNI_API_KEY']}"} if os.getenv("OMNI_API_KEY") else {}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="POST", headers=headers), timeout=30) as resp:
+            print(f"Reindex: {json.loads(resp.read())['status']}. Follow it with: omniscience.py logs")
+        return 0
+    except (urllib.error.URLError, OSError) as exc:
+        print(f"Could not reach the engine ({exc}). Start it first: omniscience.py start")
+        return 1
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
@@ -239,6 +296,7 @@ def cmd_status(_: argparse.Namespace) -> int:
         return 0
 
     print("status: running")
+    _print_progress(state)
     print(f"pid: {pid}")
     print(f"endpoint: http://{state.get('host', DEFAULT_HOST)}:{state.get('port', DEFAULT_PORT)}")
     print(f"vault: {state.get('vault', str(DEFAULT_VAULT))}")
@@ -274,7 +332,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "pyarrow",
         "fastapi",
         "uvicorn",
-        "sentence_transformers",
+        "watchdog",
+        "httpx",
+        "yaml",
+        "onnxruntime",
+        "tokenizers",
         "sentinel",
     ]
     for dep in deps:
@@ -303,40 +365,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         # Check if engine is reachable
         health = httpx.get(f"{base}/health", timeout=5)
         if health.status_code == 200:
-            # Store a unique test document
-            test_id = f"_doctor_test_{int(time.time())}"
-            test_text = f"ECE search quality verification: {test_id} — this document confirms the search pipeline is healthy."
-            capture_resp = httpx.post(
-                f"{base}/capture",
-                json={"text": test_text, "namespace": "_doctor", "tag": "doctor", "source": "doctor"},
-                timeout=10,
-            )
+            # Write a note and wait until search returns it, then remove it.
+            from nightly_maintenance import live_index_ok
 
-            if capture_resp.status_code == 200:
-                # Give the engine a moment to index
-                time.sleep(1)
-
-                # Search for the test document
-                search_resp = httpx.post(
-                    f"{base}/search",
-                    json={"query": test_id, "k": 3},
-                    timeout=10,
-                )
-
-                if search_resp.status_code == 200:
-                    results = search_resp.json().get("results", [])
-                    found = any(test_id in str(r.get("text", "")) for r in results)
-                    if found:
-                        print("[doctor] search quality: PASS — test document found in results")
-                    else:
-                        warnings.append(
-                            "Search quality: test document was stored but NOT found in search results. "
-                            "Consider running a full reindex: python engine/omniscience.py reindex"
-                        )
-                else:
-                    warnings.append(f"Search quality: search request failed ({search_resp.status_code})")
+            if live_index_ok(vault, {"port": port}):
+                print("[doctor] search quality: PASS, a new note was found")
             else:
-                warnings.append(f"Search quality: capture request failed ({capture_resp.status_code})")
+                warnings.append("Search quality: a new note was not searchable within a minute. See .omniscience/engine.log")
         else:
             warnings.append("Search quality: engine not reachable — skipping search quality check")
     except Exception as exc:
@@ -597,7 +632,7 @@ def cmd_mcp_status(_: argparse.Namespace) -> int:
 
 
 def cmd_sync_skills(args: argparse.Namespace) -> int:
-    from engine.skill_adapter import (
+    from skill_adapter import (
         sync_skills, import_from_runtimes, list_skills_table,
         _SKILLS_SOURCE, ADAPTERS,
     )
@@ -641,6 +676,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_stop = sub.add_parser("stop", help="Stop running engine")
     p_stop.add_argument("--timeout", type=float, default=8.0, help="Graceful stop timeout seconds")
     p_stop.set_defaults(func=cmd_stop)
+
+    p_reindex = sub.add_parser("reindex", help="Read the whole vault again (after changing the embedding model)")
+    p_reindex.set_defaults(func=cmd_reindex)
 
     p_status = sub.add_parser("status", help="Show current status")
     p_status.set_defaults(func=cmd_status)
@@ -731,12 +769,58 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_import.add_argument("--vault", type=Path, default=DEFAULT_VAULT, help="Vault path")
     p_import.add_argument("--dry-run", action="store_true", help="Show what would be imported without writing")
-    p_import.add_argument("--skip-index", action="store_true", help="Write files but skip LanceDB indexing")
     p_import.add_argument("--limit", type=int, default=0, help="Only process first N conversations (0=all)")
     p_import.add_argument("--quiet", "-q", action="store_true", help="Suppress progress output")
     p_import.set_defaults(func=cmd_import_history)
 
     return parser
+
+
+_CLAUDE_MD = """# Memory
+
+At the start of every session call `bootstrap_agent(reason="session_start")` before anything else.
+Before answering about past decisions, call `search_memory`.
+At the end of meaningful work call `record_handoff`.
+"""
+
+
+def _client_config_path(runtime: str, root: Path) -> Path:
+    """Where each AI program reads its MCP servers from."""
+    if runtime == "claude-code":
+        return root / ".mcp.json"
+    if runtime == "cursor":
+        return Path.home() / ".cursor" / "mcp.json"
+    if runtime == "zed":
+        base = Path(os.environ["APPDATA"]) / "Zed" if os.name == "nt" else Path.home() / ".config" / "zed"
+        return base / "settings.json"
+    if os.name == "nt":
+        base = Path(os.environ["APPDATA"])
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path.home() / ".config"
+    return base / "Claude" / "claude_desktop_config.json"
+
+
+def _add_mcp_server(path: Path, key: str, server: dict) -> bool:
+    """Add or update only the "ece" entry. False, with the file untouched, when it cannot be
+    read as JSON: writing then would delete the user's other settings."""
+    settings: dict = {}
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if text.strip():
+        try:
+            settings = json.loads(text)
+        except ValueError:
+            return False
+        if not isinstance(settings, dict) or not isinstance(settings.get(key, {}), dict):
+            return False
+        path.with_name(path.name + ".before-ece").write_text(text, encoding="utf-8")
+    settings.setdefault(key, {})["ece"] = server
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return True
 
 
 def cmd_setup_ai(args: argparse.Namespace) -> int:
@@ -753,12 +837,12 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
     # ── Network / NAS mode ────────────────────────────────────────────────────
     if http_host:
         mcp_url = f"http://{http_host}:{mcp_port}/mcp"
-        network_block: dict = {"url": mcp_url}
+        network_block: dict = {"type": "http", "url": mcp_url}
         mcp_key = os.environ.get("OMNI_MCP_KEY", "")
         if mcp_key:
             network_block["headers"] = {"Authorization": f"Bearer {mcp_key}"}
 
-        snippet = _json.dumps({"mcpServers": {"command-center": network_block}}, indent=2)
+        snippet = _json.dumps({"mcpServers": {"ece": network_block}}, indent=2)
         print("── Network / NAS MCP config ─────────────────────────────────────────")
         print()
         print("Paste this into your AI client's MCP config (settings.json / mcp.json):")
@@ -766,11 +850,11 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
         print(snippet)
         print()
         if not mcp_key:
-            print("Tip: set OMNI_MCP_KEY on the server for auth, then re-run this command")
-            print("     and the Bearer token will appear in the snippet automatically.")
+            print("The server needs a key to accept other computers. Run this again with OMNI_MCP_KEY set")
+            print("to the same key, and it will be part of the text above.")
             print()
         print("On your NAS / server, start the MCP HTTP server:")
-        print(f"  python engine/omniscience.py mcp-start --port {mcp_port}")
+        print(f"  python engine/omniscience.py mcp-start --port {mcp_port} --key YOUR_KEY")
         print()
         print("HTTPS (recommended for internet access):")
         print("  Use Caddy or nginx as a reverse proxy in front of the MCP port.")
@@ -785,7 +869,7 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
     # ── Local stdio mode ──────────────────────────────────────────────────────
     mcp_block = {
         "mcpServers": {
-            "command-center": {
+            "ece": {
                 "command": sys.executable,
                 "args": [mcp_script],
                 "env": {
@@ -796,49 +880,34 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
         }
     }
 
+    server = mcp_block["mcpServers"]["ece"]
+    key = "context_servers" if runtime == "zed" else "mcpServers"
+    config_path = _client_config_path(runtime, root)
+    if not _add_mcp_server(config_path, key, server):
+        print(f"[setup-ai] {config_path} is not plain JSON (it may have comments), so it was left as it is.")
+        print("Add this to it by hand:")
+        print()
+        print(_json.dumps({key: {"ece": server}}, indent=2))
+        return 1
+    print(f"[setup-ai] Added ECE to {config_path}")
+
     if runtime == "claude-code":
-        config_dir = root / ".claude"
-        config_dir.mkdir(exist_ok=True)
-        config_path = config_dir / "mcp_config.json"
-        config_path.write_text(_json.dumps(mcp_block, indent=2), encoding="utf-8")
-        print(f"[setup-ai] Wrote {config_path}")
+        guide = root / "CLAUDE.md"
+        if not guide.exists():
+            guide.write_text(_CLAUDE_MD, encoding="utf-8")
+            print(f"[setup-ai] Wrote {guide}")
         print()
-        print("Bootstrap is already wired — CLAUDE.md tells Claude Code to call")
-        print("bootstrap_agent(reason='session_start') at the top of every session.")
+        print("That covers Claude Code opened in this folder. For every project on this computer, run:")
         print()
-        print("Start the engine, then open this project in Claude Code and you're live.")
-        print(f"  python engine/omniscience.py start")
-
-    elif runtime == "claude-desktop":
-        import platform
-        if platform.system() == "Darwin":
-            dest = Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
-        else:
-            dest = Path.home() / ".config" / "claude" / "claude_desktop_config.json"
-
-        existing: dict = {}
-        if dest.exists():
-            try:
-                existing = _json.loads(dest.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-        existing.setdefault("mcpServers", {})
-        existing["mcpServers"]["command-center"] = mcp_block["mcpServers"]["command-center"]
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(_json.dumps(existing, indent=2), encoding="utf-8")
-        print(f"[setup-ai] Wrote {dest}")
+        print("  " + shlex.join([
+            "claude", "mcp", "add", "--scope", "user", "--transport", "stdio",
+            *(part for name, value in server["env"].items() for part in ("--env", f"{name}={value}")),
+            "ece", "--", server["command"], *server["args"],
+        ]))
+    else:
         print()
-        print("Restart Claude Desktop to pick up the new MCP server.")
-        print("Then start a conversation with:  bootstrap_agent(reason='session_start')")
-
-    elif runtime in ("cursor", "zed"):
-        config_path = root / ".cursor" / "mcp.json" if runtime == "cursor" else root / ".zed" / "settings.json"
-        config_path.parent.mkdir(exist_ok=True)
-        config_path.write_text(_json.dumps(mcp_block, indent=2), encoding="utf-8")
-        print(f"[setup-ai] Wrote {config_path}")
-        print()
-        print(f"Reload {runtime.title()} to pick up the MCP server.")
-        print("Call bootstrap_agent(reason='session_start') at the start of each session.")
+        print(f"Restart {runtime.replace('-', ' ').title()} to load it. Then start a conversation with:")
+        print("  bootstrap_agent(reason='session_start')")
 
     print()
     print("Done. Run `python engine/omniscience.py doctor` to verify.")
@@ -847,14 +916,13 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
 
 def cmd_import_history(args: argparse.Namespace) -> int:
     """Import AI conversation history exports into the vault."""
-    from engine.history_ingester import ingest
+    from history_ingester import ingest
     stats = ingest(
         source=args.source,
         provider=args.provider,
         vault=args.vault,
         dry_run=args.dry_run,
         verbose=not args.quiet,
-        skip_index=args.skip_index,
         limit=args.limit,
     )
     return 0
@@ -892,7 +960,7 @@ def cmd_backup(args: argparse.Namespace) -> int:
     size_mb = archive_path.stat().st_size / (1024 * 1024)
     print(f"\nBackup saved: {archive_path}")
     print(f"Size: {size_mb:.1f} MB")
-    print(f"\nRestore: tar xzf {archive_path.name} -C /path/to/Command-Center-AI/")
+    print(f"\nRestore: tar xzf {archive_path.name} -C /path/to/ECE/")
     return 0
 
 

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -41,7 +42,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, OrderedDict, deque
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -52,23 +53,17 @@ import uvicorn
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sentence_transformers import CrossEncoder, SentenceTransformer
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-# BM25 — optional but strongly recommended. Installed via requirements.txt.
-# When present, search_with_grounding retrieves candidates from both vector
-# and keyword paths, then merges before the reranker sees them.
-try:
-    from rank_bm25 import BM25Okapi as _BM25Okapi
-    _BM25_AVAILABLE = True
-except ImportError:
-    _BM25_AVAILABLE = False
-    _BM25Okapi = None  # type: ignore[assignment,misc]
+import light_model
+import ready_models
+from local_guard import LocalGuard, is_local
+from time_sense import note_date, path_date, recency_factor, time_intent
 
 # Memory tier classifier (local module)
 try:
-    from memory_classifier import classify, write_to_tier, MemoryTier
+    from memory_classifier import already_saved, classify, write_to_tier, MemoryTier
     _CLASSIFIER_AVAILABLE = True
 except ImportError:
     _CLASSIFIER_AVAILABLE = False
@@ -77,12 +72,10 @@ except ImportError:
 DEFAULT_VAULT = "./vault"
 DB_DIR = ".lancedb"
 TABLE_NAME = "context"
-# Elite default: Use a much lighter, stronger, and better quantized model by default.
-# The old heavy default is replaced for efficiency, especially on constrained hardware.
-# You can still override with OMNI_EMBEDDING_MODEL if you want something specific.
-# We now default to the lighter, stronger model you installed.
-# On CONSTRAINED hardware this is forced unless you explicitly override with OMNI_EMBEDDING_MODEL.
-MODEL_NAME = os.getenv("OMNI_EMBEDDING_MODEL", "nomic-embed-text-v1.5")
+# Used when neither OMNI_EMBEDDING_MODEL nor vault/config.yaml names a model.
+# ready_models.py lists the ones that run without PyTorch.
+DEFAULT_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+MODEL_NAME = os.getenv("OMNI_EMBEDDING_MODEL", DEFAULT_MODEL)
 # EMBED_DIM is determined at runtime from the loaded model — do NOT hardcode here.
 # Placeholder used only for SCHEMA construction; _ensure_table() detects dimension
 # mismatches and recreates the table automatically when the model changes.
@@ -99,8 +92,15 @@ EMBED_DOCUMENT_PREFIX = os.getenv("OMNI_EMBED_DOCUMENT_PREFIX", "").strip()
 CHUNK_MAX_CHARS = int(os.getenv("OMNI_CHUNK_MAX_CHARS", "1500"))
 CHUNK_MIN_CHARS = int(os.getenv("OMNI_CHUNK_MIN_CHARS", "80"))
 API_PORT = 8765
+# Seconds between full catch-up passes. The watcher does not follow links into the project
+# repos and can miss events, so a pass over changed files runs a few times a day.
+CATCH_UP_SEC = float(os.getenv("OMNI_CATCH_UP_SEC", str(4 * 3600)))
+# Searches leave freed memory behind that the process keeps (over 200 MB after 250 of them).
+RELEASE_MEMORY_SEC = float(os.getenv("OMNI_RELEASE_MEMORY_SEC", "180"))
 API_HOST = "127.0.0.1"
-IGNORED_DIRS = {".lancedb", ".obsidian", ".git", "__pycache__", "venv", ".venv", ".venv-linux", "node_modules", "dist-info", "site-packages", "ECE"}
+IGNORED_DIRS = {".lancedb", ".obsidian", ".git", "__pycache__", "venv", ".venv", ".venv-linux", "node_modules", "dist-info", "site-packages", "ECE",
+                # Flutter copies of third-party plugins, reached through the project links
+                "ephemeral", ".plugin_symlinks"}
 RUNTIME_DIR_NAME = ".omniscience"
 INDEX_MANIFEST_FILE = "index_manifest.json"
 QUERY_CACHE_TTL_SEC = int(os.getenv("OMNI_QUERY_CACHE_TTL_SEC", "3600"))
@@ -153,13 +153,6 @@ except ImportError:
 # volumes, early exits. BM25 stays mandatory first-class everywhere.
 
 from enum import Enum
-try:
-    import torch  # type: ignore
-    _TORCH_AVAILABLE = True
-except Exception:
-    torch = None  # type: ignore
-    _TORCH_AVAILABLE = False
-
 
 class ProcessorClass(str, Enum):
     HIGH = "HIGH"
@@ -254,6 +247,8 @@ def detect_hardware_profile() -> HardwareProfile:
         p.can_use_reranker = True
         p.can_use_multi_vector = True
 
+    if importlib.util.find_spec("sentence_transformers") is None:  # both need PyTorch
+        p.can_use_multi_vector = p.can_use_reranker = False
     if os.getenv("OMNI_DISABLE_MULTI_VECTOR", "0") == "1":
         p.can_use_multi_vector = False
     if os.getenv("OMNI_DISABLE_RERANKER", "0") == "1":
@@ -315,7 +310,18 @@ LANCE_METADATA_CACHE_MB = int(os.getenv("OMNI_LANCE_METADATA_CACHE_MB", "64"))
 # Automated signal logs (Agents/<ai>/signals/) are the least trusted source.
 SIGNAL_LOG_WEIGHT = 0.4
 # Weight of the "route to the named section first" ranking in the fusion.
+# Some models ship Python code that runs when they load. Off: a model is data, never a program.
+TRUST_REMOTE_CODE = _env_flag("OMNI_TRUST_REMOTE_CODE", False)
+TIME_SENSE_ENABLED = _env_flag("OMNI_TIME_SENSE", True)
+# Rewritten by machines every day: always "new", never the news.
+GENERATED_NOTES = {"DASHBOARD.md", "FRESHNESS.md", "BROKEN_LINKS.md", "BACKUP_PROBLEM.md", "ECE_ENGINE_DOWN.md"}
 SECTION_ROUTE_WEIGHT = float(os.getenv("OMNI_SECTION_ROUTE_WEIGHT", "1.0"))
+# A match by words counts by how much of the question it covers: a note with the rare name asked
+# for counts double, one that shares a common word counts almost nothing. Without this, notes that
+# only share small words pushed down the note that says the same with other words.
+WORD_WEIGHT = float(os.getenv("OMNI_WORD_WEIGHT", "1.5"))
+WORD_COVERAGE_POWER = float(os.getenv("OMNI_WORD_COVERAGE_POWER", "1.0"))
+SECTION_COVERAGE_POWER = float(os.getenv("OMNI_SECTION_COVERAGE_POWER", "1.0"))
 # At most this many chunks of one file in a result list, so one long note
 # cannot fill every slot.
 MAX_CHUNKS_PER_FILE = int(os.getenv("OMNI_MAX_CHUNKS_PER_FILE", "2"))
@@ -446,6 +452,24 @@ def _sql_str(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+class _ColumnTexts:
+    """The texts of an Arrow column, turned into Python strings a few thousand at a time.
+    All at once they take several hundred MB that the process never fully gives back."""
+
+    STEP = 2000
+
+    def __init__(self, column: Any):
+        self.column = column
+
+    def __len__(self) -> int:
+        return len(self.column)
+
+    def __iter__(self):
+        for start in range(0, len(self.column), self.STEP):
+            for text in self.column.slice(start, self.STEP).to_pylist():
+                yield text or ""
+
+
 class _LexicalIndex:
     """BM25 over an in-memory inverted index stored as CSR numpy arrays.
 
@@ -457,7 +481,7 @@ class _LexicalIndex:
     K1 = 1.5
     B = 0.75
 
-    def __init__(self, ids: list[str], paths: list[str], namespaces: list[str], texts: list[str]):
+    def __init__(self, ids: list[str], paths: list[str], namespaces: list[str], texts: list[str] | _ColumnTexts):
         from array import array
 
         vocab: dict[str, int] = {}
@@ -483,8 +507,27 @@ class _LexicalIndex:
         self.lengths = lengths
         self.avgdl = float(lengths.mean()) if len(lengths) else 1.0
         self.ids = ids
-        self.paths_lower = np.array([_fold_accents(p.lower()) for p in paths], dtype=str)
-        self.namespaces = np.array([slug(n or "") for n in namespaces], dtype=str)
+        # A few thousand files share 100k+ chunks: keep each path and namespace once,
+        # plus a small integer per chunk (this took 110 MB as one string per chunk).
+        self.paths_lower, self._path_of = self._codes(paths, lambda p: _fold_accents(p.lower()))
+        self.namespaces, self._ns_of = self._codes(namespaces, lambda n: slug(n or ""))
+
+    @staticmethod
+    def _codes(values: list[str], norm) -> tuple[np.ndarray, np.ndarray]:
+        """(distinct normalized values, index into them for each input)."""
+        seen: dict[str, int] = {}
+        by_raw: dict[str, int] = {}
+        codes = np.empty(len(values), dtype=np.int32)
+        for i, raw in enumerate(values):
+            code = by_raw.get(raw)
+            if code is None:
+                code = by_raw[raw] = seen.setdefault(norm(raw), len(seen))
+            codes[i] = code
+        return np.array(list(seen), dtype=str), codes
+
+    def hide_mask(self, hidden: set[str]) -> np.ndarray:
+        """True for chunks whose (folded, lowercase) path is not in `hidden`."""
+        return ~np.isin(self.paths_lower, sorted(hidden))[self._path_of]
 
     def allowed_mask(
         self,
@@ -494,12 +537,12 @@ class _LexicalIndex:
     ) -> np.ndarray | None:
         mask = None
         if namespaces:
-            mask = np.isin(self.namespaces, sorted(namespaces))
+            mask = np.isin(self.namespaces, sorted(namespaces))[self._ns_of]
         if exclude_namespaces:
-            keep = ~np.isin(self.namespaces, sorted(exclude_namespaces))
+            keep = ~np.isin(self.namespaces, sorted(exclude_namespaces))[self._ns_of]
             mask = keep if mask is None else (mask & keep)
         if path_prefix:
-            keep = np.char.startswith(self.paths_lower, path_prefix.lower())
+            keep = np.char.startswith(self.paths_lower, path_prefix.lower())[self._path_of]
             mask = keep if mask is None else (mask & keep)
         return mask
 
@@ -512,7 +555,7 @@ class _LexicalIndex:
                 continue
             hit = np.char.find(self.paths_lower, tok) >= 0
             mask = hit if mask is None else (mask | hit)
-        return mask
+        return None if mask is None else mask[self._path_of]
 
     def doc_freq(self, tok: str) -> int:
         tid = self.vocab.get(tok)
@@ -524,8 +567,9 @@ class _LexicalIndex:
         k: int,
         mask: np.ndarray | None = None,
         ref: _LexicalIndex | None = None,
-    ) -> list[tuple[str, float]]:
-        """Top-k (chunk id, BM25 score), best first. With `ref`, term rarity and
+    ) -> list[tuple[str, float, float]]:
+        """Top-k (chunk id, BM25 score, coverage), best first. Coverage is the part of the
+        question found in the chunk, 0 to 1, rare words counting more. With `ref`, term rarity and
         average length come from that (larger) index, so the scores of a small
         index of recent changes are comparable with the main index."""
         n = len(self.ids)
@@ -534,15 +578,19 @@ class _LexicalIndex:
         n_stats = n + (len(ref.ids) if ref is not None else 0)
         avgdl = ref.avgdl if ref is not None else self.avgdl
         scores = np.zeros(n, dtype=np.float32)
+        found = np.zeros(n, dtype=np.float32)
+        asked = 0.0
         for tok in set(tokens):
+            df = self.doc_freq(tok) + (ref.doc_freq(tok) if ref is not None else 0)
+            idf = math.log(1.0 + (n_stats - df + 0.5) / (df + 0.5))
+            asked += idf
             tid = self.vocab.get(tok)
             if tid is None:
                 continue
             lo, hi = self.indptr[tid], self.indptr[tid + 1]
             docs = self.docs[lo:hi]
             tf = self.tfs[lo:hi]
-            df = (hi - lo) + (ref.doc_freq(tok) if ref is not None else 0)
-            idf = math.log(1.0 + (n_stats - df + 0.5) / (df + 0.5))
+            found[docs] += idf
             norm = tf + self.K1 * (1.0 - self.B + self.B * self.lengths[docs] / avgdl)
             scores[docs] += idf * tf * (self.K1 + 1.0) / norm
         if mask is not None:
@@ -551,10 +599,10 @@ class _LexicalIndex:
         if not hits.size:
             return []
         best = hits[np.argsort(-scores[hits], kind="stable")[:k]]
-        return [(self.ids[i], float(scores[i])) for i in best]
+        return [(self.ids[i], float(scores[i]), float(found[i]) / asked) for i in best]
 
     def top_ids(self, tokens: list[str], k: int, mask: np.ndarray | None = None) -> list[str]:
-        return [chunk_id for chunk_id, _ in self.top_scored(tokens, k, mask)]
+        return [hit[0] for hit in self.top_scored(tokens, k, mask)]
 
 
 def _slug_for_config(value: str) -> str:
@@ -593,7 +641,6 @@ PRIVATE_NAMESPACES = _namespace_set_from_env(
 # Rate limiter: max writes per minute per source/agent. Prevents vault flooding.
 # Dedup: skip storing content that is near-identical to something already indexed.
 STORE_RATE_LIMIT = int(os.getenv("OMNI_STORE_RATE_LIMIT", "30"))          # writes/min
-STORE_DEDUP_THRESHOLD = float(os.getenv("OMNI_STORE_DEDUP_THRESHOLD", "0.92"))  # 0.0–1.0
 
 ROLE_RANK = {"read": 1, "write": 2, "admin": 3}
 
@@ -712,6 +759,22 @@ def _split_into_sections(body: str) -> list[dict[str, str]]:
     return sections
 
 
+def _word_weight(coverage: float | None) -> float:
+    return 1.0 if coverage is None else WORD_WEIGHT * coverage ** WORD_COVERAGE_POWER
+
+
+def _section_weight(coverage: float | None) -> float:
+    return SECTION_ROUTE_WEIGHT * (1.0 if coverage is None else coverage ** SECTION_COVERAGE_POWER)
+
+
+def _says_something(chunk: str) -> bool:
+    """False for scraps such as a heading with nothing under it. A short text under a heading
+    ("# Dentist / Pine Street 5") is a fact like any other and is kept."""
+    if len(chunk.strip()) >= CHUNK_MIN_CHARS:
+        return True
+    return any(re.search(r"\w{2}|\d", line) for line in chunk.splitlines() if not _heading_level(line))
+
+
 def _split_on_paragraphs(text: str, prefix: str) -> list[str]:
     """Split text on blank-line paragraph boundaries, greedy-merging up to
     CHUNK_MAX_CHARS, and prepend prefix to every resulting chunk.
@@ -739,7 +802,7 @@ def _split_on_paragraphs(text: str, prefix: str) -> list[str]:
             paragraphs.append(para)
 
     if not paragraphs:
-        return [text] if len(text.strip()) >= CHUNK_MIN_CHARS else []
+        return [text] if _says_something(text) else []
 
     # Greedily merge paragraphs into chunks that stay under CHUNK_MAX_CHARS.
     chunks: list[str] = []
@@ -758,7 +821,7 @@ def _split_on_paragraphs(text: str, prefix: str) -> list[str]:
     if bucket:
         chunks.append((prefix + "\n\n".join(bucket)).strip())
 
-    return [c for c in chunks if len(c.strip()) >= CHUNK_MIN_CHARS]
+    return [c for c in chunks if _says_something(c)]
 
 
 def chunk_markdown(text: str) -> list[str]:
@@ -803,7 +866,7 @@ def chunk_markdown(text: str) -> list[str]:
         prefix = f"{heading_crumb}\n\n" if heading_crumb else ""
         full = (prefix + content).strip()
 
-        if not full or len(full) < CHUNK_MIN_CHARS:
+        if not _says_something(full):
             continue
 
         if len(full) <= CHUNK_MAX_CHARS:
@@ -814,7 +877,7 @@ def chunk_markdown(text: str) -> list[str]:
                 sub[0] = _attach_frontmatter(sub[0])
             chunks.extend(sub)
 
-    return [c for c in chunks if len(c.strip()) >= CHUNK_MIN_CHARS]
+    return [c for c in chunks if _says_something(c)]
 
 
 # Keep the old name as an alias so any external callers still work.
@@ -927,6 +990,7 @@ class OmniscienceEngine:
         self.indexed_at: datetime | None = None
         self._query_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
         self._manifest: dict[str, dict[str, Any]] = {}
+        self._modified_cache: tuple[float, dict[str, date]] = (0.0, {})
         self._cleanup_counter = 0
 
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -942,34 +1006,36 @@ class OmniscienceEngine:
 
         print("   Loading embedding model (first run downloads model weights)...")
 
-        # Hardware-aware model selection (elite change)
-        # We default to a strong but much lighter quantized model (nomic-embed-text-v1.5)
-        # instead of the old heavy transformer. On CONSTRAINED hardware this is mandatory
-        # for reasonable memory usage. On stronger hardware you can still override via env.
-        effective_model = MODEL_NAME
-        if _HARDWARE.is_constrained and "OMNI_EMBEDDING_MODEL" not in os.environ:
-            effective_model = "nomic-embed-text-v1.5"
-
-        print(f"   Using embedding model: {effective_model} (quantization optimized for {_HARDWARE.processor_class.name}, multi_vec={'on' if _HARDWARE.can_use_multi_vector else 'off'})")
-        self.model = SentenceTransformer(effective_model, trust_remote_code=True)
+        _max_seq = int(os.getenv("OMNI_EMBED_MAX_SEQ_LEN", "512"))
+        # The light ways first (no PyTorch, which alone takes over 500 MB): a compact copy
+        # prepared on this machine, then the ready-made models. Token-level vectors need PyTorch.
+        self.model: Any = None
+        if _env_flag("OMNI_LIGHT_MODEL", True) and not _HARDWARE.can_use_multi_vector:
+            self.model = light_model.load(MODEL_NAME, _max_seq) or ready_models.load(MODEL_NAME, _max_seq)
+        self.light = self.model is not None
+        if self.model is None:
+            try:
+                from sentence_transformers import SentenceTransformer
+            except ImportError:
+                raise SystemExit(
+                    f"{MODEL_NAME} needs PyTorch: pip install -r engine/requirements-power.txt\n"
+                    f"Models that do not: {', '.join(m.repo for m in ready_models.READY.values())}"
+                ) from None
+            self.model = SentenceTransformer(MODEL_NAME, trust_remote_code=TRUST_REMOTE_CODE)
+        self.query_prefix: str = EMBED_QUERY_PREFIX or getattr(self.model, "query_prefix", "")
         # Cap max_seq_length to 512 to prevent RoPE cache overflow on CPU.
         # GTE supports 8192 tokens but its new_impl RoPE cache is built lazily
         # and can overflow when batch sizes vary. 512 is safe and matches most
         # encoders' default. Override via OMNI_EMBED_MAX_SEQ_LEN if needed.
-        _max_seq = int(os.getenv("OMNI_EMBED_MAX_SEQ_LEN", "512"))
         self.model.max_seq_length = _max_seq
         # Detect actual output dimension — use the model's own method, not encode(),
         # to avoid any CPU-inference bugs during the cold-start probe.
         _reported_dim = self.model.get_embedding_dimension()
         self.embed_dim: int = int(_reported_dim) if _reported_dim else 384
         self._schema = _make_schema(self.embed_dim)
-        # Elite model strategy (hardware-aware):
-        # On CONSTRAINED hardware we use the lighter nomic-embed-text-v1.5 you installed.
-        # On stronger hardware the default (or your override) is used.
-        # The heavy old models are avoided on your machine to stop the constant 2.6-3GB+ load.
-        print(f"   ✅ Model ready. (dim={self.embed_dim}, max_seq={_max_seq}, effective_model={effective_model})\n")
+        print(f"   ✅ Model ready. (dim={self.embed_dim}, max_seq={_max_seq}, light={self.light})\n")
 
-        self.reranker: CrossEncoder | None = None
+        self.reranker: Any = None
 
         # Hardware-aware reranker loading (elite change)
         # We only load the heavy reranker on HIGH/BALANCED hardware.
@@ -985,6 +1051,8 @@ class OmniscienceEngine:
         if should_load_reranker:
             try:
                 print(f"   Loading reranker model ({RERANK_MODEL_NAME})...")
+                from sentence_transformers import CrossEncoder
+
                 self.reranker = CrossEncoder(RERANK_MODEL_NAME)
                 print("   ✅ Reranker ready.\n")
             except Exception as exc:
@@ -1003,6 +1071,9 @@ class OmniscienceEngine:
         self._bm25_dirty: bool = True
         self._bm25_lock = threading.Lock()
         self._bm25_building = False
+        # Only one full pass over the vault at a time; overlapping passes re-embed the same
+        # files in parallel and pile up table versions.
+        self._index_all_lock = threading.Lock()
         # Changes since the last full lexical build: path -> (seq, [(id, text, namespace)]).
         # A file that changed is hidden in the main index and searched here instead,
         # so a new note is findable at once without rebuilding 100k+ chunks.
@@ -1028,7 +1099,19 @@ class OmniscienceEngine:
                 metadata_cache_size_bytes=LANCE_METADATA_CACHE_MB << 20,
             ),
         )
+        # One table scan at a time. A scan already uses every core, and each one holds its own
+        # copy of the vectors it reads: eight at once took the engine from 0.4 to 2.1 GB
+        # (measured 2026-12-25).
+        self._scan_lock = threading.Lock()
+        self._last_search = 0.0
         self.table = self._ensure_table()
+
+    def _scan(self, query: Any) -> list[dict[str, Any]]:
+        with self._scan_lock:
+            try:
+                return query.to_list()
+            finally:
+                self._last_search = time.monotonic()
 
     def _load_manifest(self) -> dict[str, dict[str, Any]]:
         if not self.manifest_file.exists():
@@ -1181,7 +1264,7 @@ class OmniscienceEngine:
                 ids=data.column("id").to_pylist(),
                 paths=[str(p or "") for p in data.column("path").to_pylist()],
                 namespaces=[str(x or "") for x in data.column("namespace").to_pylist()],
-                texts=[str(t or "") for t in data.column("text").to_pylist()],
+                texts=_ColumnTexts(data.column("text")),
             )
             with self._bm25_lock:
                 self._bm25 = index
@@ -1234,7 +1317,7 @@ class OmniscienceEngine:
         namespaces: set[str] | None = None,
         exclude_namespaces: set[str] | None = None,
         path_prefix: str | None = None,
-    ) -> list[str]:
+    ) -> list[tuple[str, float]]:
         """Return chunk IDs of the top-k BM25 matches for query, best first.
 
         Only chunks that contain at least one query term and pass the namespace
@@ -1251,9 +1334,9 @@ class OmniscienceEngine:
         namespaces: set[str] | None = None,
         exclude_namespaces: set[str] | None = None,
         path_prefix: str | None = None,
-    ) -> list[str]:
+    ) -> list[tuple[str, float]]:
         """Route first, then search: BM25 restricted to the notes whose folder or
-        file name the query names (e.g. "orchard" -> Projects/orchard/)."""
+        file name the query names (e.g. "orchard" -> Projects/orchard-plan/)."""
         return self._lexical_ranked(
             _lexical_tokens(query), k, namespaces, exclude_namespaces, path_prefix, section=True
         )
@@ -1266,14 +1349,15 @@ class OmniscienceEngine:
         exclude_namespaces: set[str] | None,
         path_prefix: str | None,
         section: bool,
-    ) -> list[str]:
-        """BM25 over the main index (minus files changed since it was built) and
-        the side index of those changes, merged by score."""
+        only_paths: set[str] | None = None,
+    ) -> list[tuple[str, float]]:
+        """(chunk id, coverage), best first: BM25 over the main index (minus files changed
+        since it was built) and the side index of those changes, merged by score."""
         main = self._bm25
         if main is None or not tokens:
             return []
         delta, hidden = self._lexical_delta_index()
-        scored: list[tuple[str, float]] = []
+        scored: list[tuple[str, float, float]] = []
         for index, is_main in ((main, True), (delta, False)):
             if index is None:
                 continue
@@ -1283,12 +1367,15 @@ class OmniscienceEngine:
                 if named is None:
                     continue
                 mask = named if mask is None else (mask & named)
+            if only_paths is not None:
+                wanted = ~index.hide_mask(only_paths)
+                mask = wanted if mask is None else (mask & wanted)
             if is_main and hidden:
-                visible = ~np.isin(index.paths_lower, sorted(hidden))
+                visible = index.hide_mask(hidden)
                 mask = visible if mask is None else (mask & visible)
             scored.extend(index.top_scored(tokens, k, mask, ref=None if is_main else main))
         scored.sort(key=lambda item: item[1], reverse=True)
-        return [chunk_id_ for chunk_id_, _ in scored[:k]]
+        return [(chunk_id_, coverage) for chunk_id_, _, coverage in scored[:k]]
 
     def _prefilter_sql(
         self,
@@ -1319,12 +1406,11 @@ class OmniscienceEngine:
             return []
         try:
             cols = ["id", "path", "chunk_index", "text", "tags", "namespace", "source", "indexed_at"]
-            rows = (
+            rows = self._scan(
                 self.table.search()
                 .where(f"id IN ({', '.join(_sql_str(i) for i in ids)})")
                 .select(cols)
                 .limit(len(ids))
-                .to_list()
             )
             for row in rows:
                 row["_distance"] = None       # no vector distance — BM25-sourced
@@ -1349,7 +1435,7 @@ class OmniscienceEngine:
         if not QUERY_EXPANSION_ENABLED:
             return
         try:
-            df = self.table.to_pandas()["text"]
+            df = self.table.search().select(["text"]).limit(self.table.count_rows()).to_arrow()["text"].to_pylist()
             # Collect unique tokens from the corpus
             all_tokens: set[str] = set()
             for text in df:
@@ -1464,9 +1550,12 @@ class OmniscienceEngine:
         # LanceDB >=0.12 returns ListTablesResponse(tables=[...]) instead of a plain list
         names = set(_tbl_result.tables if hasattr(_tbl_result, "tables") else _tbl_result)
         if TABLE_NAME not in names:
-            return self.db.create_table(TABLE_NAME, schema=self._schema)
+            self._manifest = {}  # empty table: every file must be indexed again
+            table = self.db.create_table(TABLE_NAME, schema=self._schema)
+            (Path(self.db_path) / "embedding_model.txt").write_text(MODEL_NAME, encoding="utf-8")
+            return table
 
-        table = self.db.open_table(TABLE_NAME)
+        table = self._open_or_heal_table()
         existing_fields = [field.name for field in table.schema]
         expected_fields = [field.name for field in self._schema]
 
@@ -1474,14 +1563,80 @@ class OmniscienceEngine:
         stored_vec_field = table.schema.field("vector") if "vector" in table.schema.names else None
         stored_dim = stored_vec_field.type.list_size if stored_vec_field is not None else None
 
+        # Two models can have vectors of the same size that mean different things. An index from
+        # before this check has no record; it was made with the model in use then, so it is kept.
+        record = Path(self.db_path) / "embedding_model.txt"
+        used = record.read_text(encoding="utf-8").strip() if record.exists() else MODEL_NAME
+
         schema_ok = (existing_fields == expected_fields) and (stored_dim == self.embed_dim)
-        if schema_ok:
+        if schema_ok and used == MODEL_NAME:
+            record.write_text(MODEL_NAME, encoding="utf-8")
             return table
 
-        reason = "schema fields changed" if existing_fields != expected_fields else f"vector dim changed ({stored_dim} → {self.embed_dim})"
+        reason = (
+            "schema fields changed" if existing_fields != expected_fields
+            else f"vector dim changed ({stored_dim} → {self.embed_dim})" if stored_dim != self.embed_dim
+            else f"embedding model changed ({used} → {MODEL_NAME})"
+        )
         print(f"⚠️  Table schema outdated ({reason}). Recreating and reindexing from markdown source...")
         self.db.drop_table(TABLE_NAME)
+        self._manifest = {}  # the manifest described the dropped table; without this nothing is reindexed
+        record.write_text(MODEL_NAME, encoding="utf-8")
         return self.db.create_table(TABLE_NAME, schema=self._schema)
+
+    def _open_or_heal_table(self):
+        """Open the table; if a crash left it unreadable, repair it instead of crash-looping.
+
+        A power loss while LanceDB commits can leave 0-byte manifest, transaction or data
+        files, and every later open fails ("Invalid range 0..0"). Step 1 moves those empty
+        files to a quarantine folder so the last complete version opens. Step 2, if the
+        table still won't open, moves the whole table aside and rebuilds it from the
+        markdown vault, which is the source of truth. Nothing is deleted.
+        """
+        try:
+            return self.db.open_table(TABLE_NAME)
+        except Exception as first_error:
+            print(f"⚠️  Table {TABLE_NAME} won't open: {first_error}")
+        table_dir = Path(self.db_path) / f"{TABLE_NAME}.lance"
+        quarantine = Path(self.db_path) / "quarantine" / datetime.now().strftime("%Y%m%d-%H%M%S")
+        moved = 0
+        for empty in [p for p in table_dir.rglob("*") if p.is_file() and p.stat().st_size == 0]:
+            dest = quarantine / empty.relative_to(table_dir)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            empty.rename(dest)
+            moved += 1
+        if moved:
+            print(f"🩹 Moved {moved} empty file(s) from a crashed write to {quarantine}")
+            try:
+                table = self.db.open_table(TABLE_NAME)
+                self._forget_files_indexed_after(table)
+                print("✅ Table opened at its last complete version")
+                return table
+            except Exception as second_error:
+                print(f"⚠️  Still unreadable after quarantine: {second_error}")
+        quarantine.mkdir(parents=True, exist_ok=True)
+        table_dir.rename(quarantine / table_dir.name)
+        self._manifest = {}
+        print(f"🔁 Moved the broken table to {quarantine}; rebuilding from the vault")
+        return self.db.create_table(TABLE_NAME, schema=self._schema)
+
+    def _forget_files_indexed_after(self, table) -> None:
+        """After rolling back to an older version, files indexed later are missing from the
+        table but still marked done in the manifest. Unmark them so the startup catch-up
+        indexes them again (a one-minute margin covers clock skew)."""
+        try:
+            restored = max(v["timestamp"] for v in table.list_versions()
+                           if v["version"] == table.version)
+        except Exception:
+            self._manifest = {}  # can't tell what was lost: reindex everything
+            return
+        restored = restored if restored.tzinfo else restored.astimezone()  # naive = local time
+        cutoff = restored - timedelta(minutes=1)
+        lost = [rel for rel, meta in self._manifest.items()
+                if datetime.fromisoformat(meta.get("indexed_at", "1970-01-01T00:00:00+00:00")) >= cutoff]
+        for rel in lost:
+            self._manifest.pop(rel, None)
+        print(f"   {len(lost)} file(s) indexed after the restored version will be indexed again")
 
     def embed(self, texts: list[str], prefix: str = "") -> list[list[float]]:
         if prefix:
@@ -1490,8 +1645,9 @@ class OmniscienceEngine:
         # GTE is no longer the active model — use the default batch size for speed.
         # Note: If you switch back to GTE (Alibaba-NLP/gte-multilingual-base) and
         # hit IndexError during indexing, add batch_size=1 back here.
+        # Batches of 8: same vectors and speed on CPU, a quarter of the scratch memory of 32.
         return self.model.encode(
-            texts, show_progress_bar=False, normalize_embeddings=True
+            texts, batch_size=8, show_progress_bar=False, normalize_embeddings=True
         ).tolist()
 
     def embed_multi(self, texts: list[str], prefix: str = "") -> list[list[list[float]]]:
@@ -1500,14 +1656,18 @@ class OmniscienceEngine:
         Used only on HIGH/BALANCED hardware with sustained memory headroom.
         Stored per chunk at ingest time; scored at query time on candidate set.
         This is what enables the AI to actually see the little details and current
-        state (exact project lists, active time windows, precise edits) instead of
+        state (exact project lists, time windows, precise edits) instead of
         high-level topic matches.
         """
         if not texts:
             return []
         if prefix:
             texts = [f"{prefix}{t}" for t in texts]
-        if not (_TORCH_AVAILABLE and hasattr(self.model, "tokenizer")):
+        try:
+            import torch
+        except ImportError:
+            torch = None
+        if torch is None or not hasattr(self.model, "tokenizer"):
             # Graceful degradation: single dense wrapped as degenerate multi (1 "token")
             vecs = self.embed(texts, prefix="")
             return [[v] for v in vecs]
@@ -1544,8 +1704,6 @@ class OmniscienceEngine:
 
         existing = self._manifest.get(rel)
         if (not force) and existing and existing.get("content_hash") == content_hash:
-            if not quiet:
-                print(f"  ⏭️  {rel} unchanged (cache hit)")
             return int(existing.get("chunks", 0) or 0)
 
         chunks = chunk_markdown(content)
@@ -1619,23 +1777,50 @@ class OmniscienceEngine:
             print(f"  📄 {rel} → {len(chunks)} chunks [{namespace}]")
         return len(chunks)
 
-    def index_all(self, force: bool = False):
+    def index_all(self, force: bool = False) -> bool:
+        """Index every vault file. Returns False without doing anything if a pass is
+        already running (that pass will pick up the same changes)."""
+        if not self._index_all_lock.acquire(blocking=False):
+            print("⏭️  Index pass already running; skipped")
+            return False
+        try:
+            self._index_all_unlocked(force)
+        finally:
+            self._index_all_lock.release()
+        return True
+
+    def _index_all_unlocked(self, force: bool = False):
         files = vault_md_files(self.vault)
         total = 0
         print(f"🔍 Indexing {len(files)} files...\n")
         self._prune_manifest()
         self.prune_missing()
         throttle_sec = REINDEX_THROTTLE_MS / 1000.0
-        for file_path in files:
-            total += self.index_file(
-                file_path,
-                force=force,
-                persist_manifest=False,
-                invalidate_cache=False,
-            )
-            # Yield CPU to interactive queries between files.
-            if throttle_sec > 0:
+        failed = 0
+        for n, file_path in enumerate(files, 1):
+            rel_path = str(file_path.relative_to(self.vault))
+            before = self._manifest.get(rel_path, {}).get("indexed_at")
+            # One unreadable file (broken symlink, deleted mid-pass, bad encoding) must not
+            # kill the whole pass: log it, skip it, keep going.
+            try:
+                total += self.index_file(
+                    file_path,
+                    force=force,
+                    persist_manifest=False,
+                    invalidate_cache=False,
+                )
+            except Exception as exc:
+                failed += 1
+                print(f"  ⚠️  skipped {file_path}: {type(exc).__name__}: {exc}")
+            # Save progress regularly, so a restart mid-pass does not re-embed finished files.
+            if n % 200 == 0:
+                self._save_manifest()
+            # Yield CPU to interactive queries after real work only. Pausing on unchanged
+            # files too made every restart take 17 minutes to catch up.
+            if throttle_sec > 0 and self._manifest.get(rel_path, {}).get("indexed_at") != before:
                 time.sleep(throttle_sec)
+        if failed:
+            print(f"⚠️  {failed} file(s) skipped during indexing")
 
         self.indexed_at = datetime.now(timezone.utc)
         self._save_manifest()
@@ -1643,12 +1828,13 @@ class OmniscienceEngine:
         self._cleanup_runtime_files()
         print(f"\n✅ Done. {len(files)} files → {total} chunks in LanceDB.\n")
         self._update_dashboard(len(files), total)
-        # Build BM25 + vocab indexes now while the full corpus is warm in memory.
-        # _invalidate_query_cache already set _bm25_dirty, but we build eagerly
-        # here so the first search after startup doesn't pay the build cost.
-        self._rebuild_bm25_index()
-        self._rebuild_vocab_index()
+        # Files changed since the last build are already searchable through the side index,
+        # so rebuild the whole thing (several hundred MB of scratch memory) only when needed.
+        if self._bm25 is None or len(self._lexical_changes) > LEXICAL_DELTA_MAX_FILES:
+            self._rebuild_bm25_index()
+            self._rebuild_vocab_index()
         self._bm25_dirty = False
+        _release_free_memory()
 
     def remove_file(self, rel: str) -> None:
         """Drop a deleted or moved-away vault file from the table and indexes."""
@@ -1672,10 +1858,20 @@ class OmniscienceEngine:
         except Exception as exc:
             print(f"   ⚠️  Prune scan failed ({exc})")
             return 0
-        missing = sorted(p for p in paths if not (self.vault / p).exists())
-        for rel in missing:
-            self.remove_file(rel)
+        # Gone from disk, or in a folder that is no longer indexed.
+        missing = sorted(
+            p for p in paths
+            if not (self.vault / p).exists() or any(part in IGNORED_DIRS for part in Path(p).parts[:-1])
+        )
+        for start in range(0, len(missing), 200):
+            batch = missing[start:start + 200]
+            self.table.delete(f"path IN ({', '.join(_sql_str(rel) for rel in batch)})")
+            for rel in batch:
+                self._record_lexical_change(rel, [])
+                self._manifest.pop(rel, None)
         if missing:
+            self._save_manifest()
+            self._invalidate_query_cache()
             print(f"   🧹 Pruned {len(missing)} deleted files from the index")
         return len(missing)
 
@@ -1871,6 +2067,61 @@ class OmniscienceEngine:
 
         return round(max(0.0, min(1.0, confidence)), 4)
 
+    @staticmethod
+    def _today() -> date:
+        return date.today()
+
+    def _modified_days(self) -> dict[str, date]:
+        """The day each indexed note was last saved (read at most once a minute)."""
+        read_at, days = self._modified_cache
+        if time.time() - read_at > 60 or len(days) != len(self._manifest):
+            days = {}
+            for rel in list(self._manifest):
+                try:
+                    days[rel] = date.fromtimestamp((self.vault / rel).stat().st_mtime)
+                except OSError:
+                    continue
+            self._modified_cache = (time.time(), days)
+        return days
+
+    def _add_recent_candidates(
+        self, rows, fused_rank, intent, modified, vec, topic, ns_set, ex_set, path_prefix, limit
+    ) -> list[dict[str, Any]]:
+        """Search the topic again among recently saved notes only, by words and by meaning,
+        so the newest note is in the running even when many older ones match better."""
+        since = (intent.start or intent.end - timedelta(days=30))
+        recent = {
+            rel for rel, day in modified.items()
+            if day >= since and path_date(rel, day) >= since and Path(rel).name not in GENERATED_NOTES
+        }
+        if not recent:
+            return rows
+        folded = {_fold_accents(rel.lower()) for rel in recent}
+        by_words, by_name = (
+            self._lexical_ranked(
+                _lexical_tokens(topic), BM25_CANDIDATES, ns_set, ex_set, path_prefix, section=named, only_paths=folded
+            )
+            for named in (False, True)
+        )
+        clauses = [self._prefilter_sql(ns_set, ex_set, path_prefix),
+                   f"path IN ({', '.join(_sql_str(rel) for rel in sorted(recent))})"]
+        by_meaning = self._scan(
+            self.table.search(vec).metric("cosine")
+            .where(" AND ".join(c for c in clauses if c), prefilter=True)
+            .limit(limit)
+            .select(["id", "path", "chunk_index", "text", "tags", "namespace", "source", "indexed_at", "_distance"])
+        )
+        by_meaning_ranked = [(row["id"], 1.0) for row in by_meaning]
+        for ranking in (by_words, by_name, by_meaning_ranked):
+            for rank, (chunk_id_, _) in enumerate(ranking):
+                fused_rank[chunk_id_] = fused_rank.get(chunk_id_, 0.0) + 1.0 / (RRF_K + rank + 1)
+        have = {row.get("id") for row in rows}
+        for row in by_meaning:
+            row["_retrieval_source"] = "vector"
+        rows = rows + [row for row in by_meaning if row["id"] not in have]
+        have |= {row["id"] for row in by_meaning}
+        return rows + self._fetch_by_ids([i for i in dict.fromkeys(hit[0] for hit in by_words + by_name) if i not in have])
+
     def search_with_grounding(
         self,
         query: str,
@@ -1911,8 +2162,13 @@ class OmniscienceEngine:
         if ns_set:
             ex_set -= ns_set
 
+        # "today", "latest", "esta semana": search the topic, and favor notes from then.
+        intent = (
+            time_intent(query, self._today(), after_midnight=datetime.now().hour < 5) if TIME_SENSE_ENABLED else None
+        )
         qkey = self._query_cache_key(
-            query=query,
+            # "today" means another day tomorrow
+            query=f"{query} @{intent.end}" if intent else query,
             top_k=top_k,
             namespaces=sorted(ns_set) if ns_set else None,
             exclude_namespaces=sorted(ex_set) if ex_set else None,
@@ -1935,24 +2191,23 @@ class OmniscienceEngine:
         # Hardware-aware: skip on CONSTRAINED hardware in non-strict modes
         # to save CPU for the AI's real-time brain usage.
         if _HARDWARE.is_constrained and resolved_mode != "strict":
-            expanded_query = query
+            expanded_query = intent.topic if intent else query
         else:
-            expanded_query = self._expand_query(query)
+            expanded_query = self._expand_query(intent.topic if intent else query)
 
         # Embedding uses the task prefix (e.g. "search_query: " for nomic).
         # BM25 always uses the raw expanded query — prefix would break FTS.
-        vec = self.embed([expanded_query], prefix=EMBED_QUERY_PREFIX)[0]
+        vec = self.embed([expanded_query], prefix=self.query_prefix)[0]
         fetch_k = max(top_k * 8, 20)
 
         vector_query = self.table.search(vec).metric("cosine")
         prefilter = self._prefilter_sql(ns_set, ex_set, path_prefix)
         if prefilter:
             vector_query = vector_query.where(prefilter, prefilter=True)
-        rows = (
+        rows = self._scan(
             vector_query
             .limit(fetch_k)
             .select(["id", "path", "chunk_index", "text", "tags", "namespace", "source", "indexed_at", "_distance"])
-            .to_list()
         )
         for row in rows:
             row.setdefault("_retrieval_source", "vector")
@@ -1971,23 +2226,33 @@ class OmniscienceEngine:
         # On CONSTRAINED hardware we still run strong BM25 but reduce expensive vector/rerank work.
         if BM25_ENABLED:
             self._ensure_bm25_fresh()
-            bm25_ids = self._bm25_candidate_ids(
+            by_words = self._bm25_candidate_ids(
                 expanded_query, BM25_CANDIDATES, ns_set, ex_set, path_prefix
             )
-            for rank, chunk_id in enumerate(bm25_ids):
-                fused_rank[chunk_id] = fused_rank.get(chunk_id, 0.0) + 1.0 / (RRF_K + rank + 1)
-            section_ids = self._section_candidate_ids(
+            # Questions about a date keep equal weights: there the date decides, and an old note
+            # that repeats every word must not beat the new one.
+            for rank, (chunk_id, coverage) in enumerate(by_words):
+                coverage = None if intent else coverage
+                fused_rank[chunk_id] = fused_rank.get(chunk_id, 0.0) + _word_weight(coverage) / (RRF_K + rank + 1)
+            by_name = self._section_candidate_ids(
                 expanded_query, BM25_CANDIDATES, ns_set, ex_set, path_prefix
             )
-            for rank, chunk_id in enumerate(section_ids):
-                fused_rank[chunk_id] = fused_rank.get(chunk_id, 0.0) + SECTION_ROUTE_WEIGHT / (RRF_K + rank + 1)
-            seen_ids = set(bm25_ids)
-            bm25_ids = bm25_ids + [i for i in section_ids if i not in seen_ids]
+            for rank, (chunk_id, coverage) in enumerate(by_name):
+                coverage = None if intent else coverage
+                fused_rank[chunk_id] = fused_rank.get(chunk_id, 0.0) + _section_weight(coverage) / (RRF_K + rank + 1)
+            bm25_ids = list(dict.fromkeys(hit[0] for hit in by_words + by_name))
             if bm25_ids:
                 vec_id_set = {r.get("id") for r in rows if r.get("id")}
                 extra_ids = [i for i in bm25_ids if i not in vec_id_set]
                 if extra_ids:
                     rows = rows + self._fetch_by_ids(extra_ids)
+
+        modified: dict[str, date] = {}
+        if intent:
+            modified = self._modified_days()
+            rows = self._add_recent_candidates(
+                rows, fused_rank, intent, modified, vec, expanded_query, ns_set, ex_set, path_prefix, fetch_k
+            )
 
         filtered: list[dict[str, Any]] = []
         for row in rows:
@@ -2013,6 +2278,10 @@ class OmniscienceEngine:
             item["evidence_id"] = f"{item.get('path', '')}:{int(item.get('chunk_index', 0))}"
             item["source_weight"] = _source_weight(str(item.get("path", "")))
             item["fused_score"] = round(fused_rank.get(item.get("id"), 0.0) * item["source_weight"], 6)
+            if intent and item.get("path") in modified:
+                day = note_date(item["path"], str(item.get("text", "")), modified[item["path"]])
+                item["note_date"] = day.isoformat()
+                item["fused_score"] = round(item["fused_score"] * recency_factor(day, intent), 6)
             filtered.append(item)
 
         # Vector and lexical candidates are merged by reciprocal rank fusion, so an
@@ -2024,7 +2293,9 @@ class OmniscienceEngine:
         # Hardware-aware reranker decision (elite change)
         # On constrained hardware we skip the reranker in non-strict modes
         # so the AI brain stays responsive. BM25 + light vector hybrid is trusted more.
-        if _HARDWARE.is_constrained and resolved_mode != "strict":
+        # Time questions keep the fused order too: rerankers only judge the topic, and
+        # would put an old note that matches better back above the newest one.
+        if intent or (_HARDWARE.is_constrained and resolved_mode != "strict"):
             ordered = filtered
         else:
             ordered = self._apply_reranker(query, filtered)
@@ -2032,12 +2303,12 @@ class OmniscienceEngine:
         # ── Actual Multi-Vector Late-Interaction (MaxSim) ────────────────────────
         # This is the real multi-vector path (not "toward"). On HIGH/BALANCED with
         # stored token vectors we run ColBERT-style MaxSim over the candidate pool.
-        # It surfaces the fine-grained details and current state (active time windows,
+        # It surfaces the fine-grained details and current state (time windows,
         # exact project status, precise edits) that single-vector embeddings + even
         # strong rerankers collapse. BM25 remains first-class and protected.
         # Only activates when hardware profile + ingest-time multi_vec allow it.
-        if _HARDWARE.can_use_multi_vector and len(ordered) > 1:
-            q_multi = self.embed_multi([expanded_query], prefix=EMBED_QUERY_PREFIX)[0] if expanded_query else []
+        if _HARDWARE.can_use_multi_vector and len(ordered) > 1 and not intent:
+            q_multi = self.embed_multi([expanded_query], prefix=self.query_prefix)[0] if expanded_query else []
             budget = 48 if _HARDWARE.processor_class == ProcessorClass.HIGH else 24
             budget = min(budget, len(ordered))
             head = ordered[:budget]
@@ -2188,31 +2459,6 @@ class OmniscienceEngine:
         self._store_rate_window[key] = window
         return True
 
-    def _check_store_dedup(self, text: str) -> bool:
-        """Return True if the content is sufficiently unique to store.
-
-        Runs a quick vector similarity check against existing chunks.
-        If anything scores above STORE_DEDUP_THRESHOLD, it's a duplicate.
-        """
-        if STORE_DEDUP_THRESHOLD <= 0.0 or STORE_DEDUP_THRESHOLD >= 1.0:
-            return True  # dedup disabled
-        try:
-            vec = self.embed([text])[0]
-            hits = (
-                self.table.search(vec)
-                .metric("cosine")
-                .limit(3)
-                .select(["text", "_distance"])
-                .to_list()
-            )
-            for hit in hits:
-                sim = self._distance_to_similarity(hit.get("_distance"))
-                if sim >= STORE_DEDUP_THRESHOLD:
-                    return False  # duplicate found
-        except Exception:
-            pass  # on error, allow the write
-        return True
-
     def capture(self, req: CaptureRequest) -> dict[str, Any]:
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -2224,17 +2470,15 @@ class OmniscienceEngine:
                 "timestamp": now_iso,
             }
 
-        # ── Store safety: dedup check ──────────────────────────────────────────
-        if not self._check_store_dedup(req.text):
-            return {
-                "status": "duplicate_skipped",
-                "message": "Content is near-identical to an existing memory. Skipped to keep vault clean.",
-                "timestamp": now_iso,
-            }
-
         # Smart tier routing: classifier decides cache / short_term / long_term
         if _CLASSIFIER_AVAILABLE and not req.file_name:
             result = classify(req.text)
+            if already_saved(req.text, result.tier, self.vault, result.category):
+                return {
+                    "status": "duplicate_skipped",
+                    "message": "This exact text is already saved.",
+                    "timestamp": now_iso,
+                }
             target = write_to_tier(
                 content=req.text,
                 tier=result.tier,
@@ -2296,6 +2540,7 @@ class OmniscienceEngine:
             "tmp_max_files": TMP_MAX_FILES,
             "default_search_mode": DEFAULT_SEARCH_MODE,
             "enforce_answer_contract_default": ENFORCE_ANSWER_CONTRACT_DEFAULT,
+            "light_model": self.light,
             "reranker_enabled": bool(self.reranker is not None),
             "reranker_model": RERANK_MODEL_NAME if self.reranker is not None else None,
             "rerank_candidates": RERANK_CANDIDATES,
@@ -2305,7 +2550,6 @@ class OmniscienceEngine:
             "low_trust_namespaces": sorted(LOW_TRUST_NAMESPACES),
             "private_namespaces": sorted(PRIVATE_NAMESPACES),
             "store_rate_limit": STORE_RATE_LIMIT,
-            "store_dedup_threshold": STORE_DEDUP_THRESHOLD,
             "query_expansion_enabled": QUERY_EXPANSION_ENABLED,
             "query_expansion_terms": QUERY_EXPANSION_TERMS,
             "vocab_size": len(self._vocab_tokens),
@@ -2347,7 +2591,13 @@ class VaultWatcher(FileSystemEventHandler):
         p = Path(path)
         if p.name.lower() == "dashboard.md":
             return False
-        return p.suffix == ".md" and not any(part in IGNORED_DIRS for part in p.parts)
+        # Judge only the part inside the vault. The vault itself lives in a folder named
+        # "ECE", which is on the ignore list: checking the full path dropped every event.
+        try:
+            inside = p.relative_to(self.engine.vault).parts
+        except ValueError:
+            return False
+        return p.suffix == ".md" and not any(part in IGNORED_DIRS for part in inside)
 
     def on_modified(self, event):
         if not event.is_directory and self._relevant(event.src_path):
@@ -2372,7 +2622,9 @@ class VaultWatcher(FileSystemEventHandler):
     def flush(self):
         if not self._pending:
             return
-        for path in list(self._pending):
+        # Take the batch first: a change that lands while we index stays queued.
+        batch, self._pending = self._pending, set()
+        for path in batch:
             try:
                 p = Path(path)
                 if not p.exists():
@@ -2382,15 +2634,17 @@ class VaultWatcher(FileSystemEventHandler):
             except Exception as exc:
                 print(f"⚠️  {path}: {exc}")
 
-        self._pending.clear()
-        self.engine._update_dashboard(
-            len(vault_md_files(self.engine.vault)),
-            self.engine.table.count_rows(),
-        )
+        try:
+            self.engine._update_dashboard(
+                len(vault_md_files(self.engine.vault)),
+                self.engine.table.count_rows(),
+            )
+        except Exception as exc:  # a dashboard problem must not end the main loop
+            print(f"⚠️  dashboard: {exc}")
 
 
 # ─── FastAPI Server ───────────────────────────────────────────────────────────
-def create_app(engine: OmniscienceEngine) -> FastAPI:
+def create_app(engine: OmniscienceEngine, host: str = API_HOST) -> FastAPI:
     from __version__ import __version__
     app = FastAPI(title="Omniscience Engine", version=__version__)
 
@@ -2606,16 +2860,17 @@ def create_app(engine: OmniscienceEngine) -> FastAPI:
     def admin_reindex(
         authorization: str | None = Header(default=None, alias="Authorization"),
         x_agent_name: str | None = Header(default=None, alias="X-Agent-Name"),
+        force: bool = False,
     ):
+        """Bring the index up to date. Default is incremental: only files whose content
+        changed are re-embedded. force=true re-embeds everything (hours on CPU); use it
+        only after changing the embedding model or chunker."""
         require_role("admin", authorization)
-        _log(_agent_name(authorization, x_agent_name), "/admin/reindex")
-
-        def _run():
-            engine.index_all(force=True)
-
-        t = threading.Thread(target=_run, daemon=True)
-        t.start()
-        return JSONResponse({"status": "started", "action": "reindex"})
+        _log(_agent_name(authorization, x_agent_name), f"/admin/reindex force={force}")
+        if engine._index_all_lock.locked():
+            return JSONResponse({"status": "already_running", "action": "reindex"})
+        threading.Thread(target=engine.index_all, kwargs={"force": force}, daemon=True).start()
+        return JSONResponse({"status": "started", "action": "reindex", "force": force})
 
     @app.post("/admin/cleanup")
     def admin_cleanup(
@@ -2634,25 +2889,24 @@ def create_app(engine: OmniscienceEngine) -> FastAPI:
         """Vault as graph data: nodes (files) + edges (wikilinks + namespace rings)."""
         import re as _re
 
-        df = engine.table.to_pandas()
+        columns = ["path", "namespace", "text"]
+        table = engine.table.search().select(columns).limit(max(engine.table.count_rows(), 1)).to_arrow()
+        texts = table.column("text")
 
-        # Build unique node list (one per file path)
+        # Build unique node list (one per file path). Only the first text of each file is read.
         seen_paths: dict[str, dict] = {}
-        for _, row in df.iterrows():
-            path = str(row.get("path", ""))
-            if not path or path in seen_paths:
+        spaces = table.column("namespace").to_pylist()
+        for i, path in enumerate(table.column("path").to_pylist()):
+            if not path:
                 continue
-            ns = str(row.get("namespace", "unknown"))
-            text = str(row.get("text", ""))
-            title = path.split("/")[-1].replace(".md", "").replace("-", " ").replace("_", " ")
-            seen_paths[path] = {
-                "id": path, "title": title, "namespace": ns,
-                "preview": text[:200].strip(), "chunk_count": 0,
-            }
-        for _, row in df.iterrows():
-            path = str(row.get("path", ""))
-            if path in seen_paths:
-                seen_paths[path]["chunk_count"] += 1
+            if path not in seen_paths:
+                title = path.split("/")[-1].replace(".md", "").replace("-", " ").replace("_", " ")
+                seen_paths[path] = {
+                    "id": path, "title": title, "namespace": str(spaces[i] or "unknown"),
+                    "preview": str(texts[i].as_py() or "")[:200].strip(), "chunk_count": 0,
+                }
+            seen_paths[path]["chunk_count"] += 1
+        del table, texts
 
         nodes = list(seen_paths.values())
 
@@ -2700,11 +2954,19 @@ def create_app(engine: OmniscienceEngine) -> FastAPI:
         return JSONResponse({
             "nodes": nodes, "links": edges,
             "meta": {"node_count": len(nodes), "link_count": len(edges), "namespaces": list(ns_groups.keys())},
-        }, headers={"Access-Control-Allow-Origin": "*"})
+        })
 
-    # CORS for frontend access
+    # Pages served from this machine (a local frontend) may call the API; other sites may not.
     from fastapi.middleware.cors import CORSMiddleware
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[o.strip() for o in os.getenv("OMNI_ALLOWED_ORIGINS", "").split(",") if o.strip()],
+        allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?",
+        allow_methods=["GET", "POST"],
+        allow_headers=["Authorization", "Content-Type", "X-Agent-Name"],
+    )
+    app.add_middleware(LocalGuard, check_host=is_local(host))
 
     return app
 
@@ -2750,7 +3012,7 @@ def main():
         )
         MODEL_NAME = os.getenv(
             "OMNI_EMBEDDING_MODEL",
-            "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+            DEFAULT_MODEL,
         )
         EMBED_QUERY_PREFIX = os.getenv("OMNI_EMBED_QUERY_PREFIX", "").strip()
         EMBED_DOCUMENT_PREFIX = os.getenv("OMNI_EMBED_DOCUMENT_PREFIX", "").strip()
@@ -2766,6 +3028,12 @@ def main():
         RERANK_CANDIDATES = int(os.getenv("OMNI_RERANK_CANDIDATES", "36"))
         QUERY_CACHE_TTL_SEC = int(os.getenv("OMNI_QUERY_CACHE_TTL_SEC", "3600"))
         QUERY_CACHE_MAX_ITEMS = int(os.getenv("OMNI_QUERY_CACHE_MAX_ITEMS", "256"))
+
+    if args.watch and not is_local(args.host) and not any(
+        os.getenv(k) for k in ("OMNI_API_KEY", "OMNI_API_KEYS_READ", "OMNI_API_KEYS_WRITE", "OMNI_API_KEYS_ADMIN")
+    ):
+        raise SystemExit(f"Listening on {args.host} without a key would show the vault to the whole network. "
+                         "Set OMNI_API_KEY first.")
 
     engine = OmniscienceEngine(args.vault)
 
@@ -2797,7 +3065,7 @@ def main():
         print("👁️  Watching vault for changes...")
         print(f"🌐  API running at http://{args.host}:{args.port}\n")
 
-        app = create_app(engine)
+        app = create_app(engine, args.host)
         try:
             uvicorn_thread = threading.Thread(
                 target=uvicorn.run,
@@ -2806,10 +3074,28 @@ def main():
             )
             uvicorn_thread.start()
             # The watcher only sees changes from now on: catch up on anything written while the engine was down.
-            threading.Thread(target=engine.index_all, daemon=True).start()
+            # Keyword search first, so answers are good within seconds of a restart.
+            def _catch_up() -> None:
+                engine._rebuild_bm25_index()
+                engine._bm25_dirty = False
+                engine.index_all()
+
+            threading.Thread(target=_catch_up, daemon=True).start()
+            next_pass = time.monotonic() + CATCH_UP_SEC
+            next_release = time.monotonic() + RELEASE_MEMORY_SEC
             while True:
                 time.sleep(3)
                 watcher.flush()
+                last = engine._last_search
+                quiet = bool(last) and time.monotonic() - last > 6
+                if quiet or time.monotonic() >= next_release:
+                    if quiet and engine._last_search == last:
+                        engine._last_search = 0.0
+                    next_release = time.monotonic() + RELEASE_MEMORY_SEC
+                    _release_free_memory()
+                if time.monotonic() >= next_pass:
+                    next_pass = time.monotonic() + CATCH_UP_SEC
+                    threading.Thread(target=engine.index_all, daemon=True).start()
         except KeyboardInterrupt:
             observer.stop()
         observer.join()
