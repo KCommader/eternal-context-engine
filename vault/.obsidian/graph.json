@@ -1,7 +1,7 @@
 {
   "collapse-filter": false,
   "search": "",
-  "showTags": true,
+  "showTags": false,
   "showAttachments": false,
   "hideUnresolved": true,
   "showOrphans": true,
@@ -27,18 +27,25 @@
         "a": 1,
         "rgb": 3066993
       }
+    },
+    {
+      "query": "path:Skills/",
+      "color": {
+        "a": 1,
+        "rgb": 16756768
+      }
     }
   ],
   "collapse-display": false,
   "showArrow": false,
-  "textFadeMultiplier": 0,
-  "nodeSizeMultiplier": 1.5,
-  "lineSizeMultiplier": 1,
+  "textFadeMultiplier": -1.5,
+  "nodeSizeMultiplier": 1.6,
+  "lineSizeMultiplier": 1.4,
   "collapse-forces": true,
-  "centerStrength": 0.5,
-  "repelStrength": 10,
+  "centerStrength": 0.45,
+  "repelStrength": 12,
   "linkStrength": 1,
-  "linkDistance": 200,
-  "scale": 0.2,
-  "close": false
+  "linkDistance": 110,
+  "scale": 1.1,
+  "close": true
 }

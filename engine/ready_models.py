@@ -19,6 +19,8 @@ from typing import Any
 
 import numpy as np
 
+from context_state import file_lock
+
 MODELS_DIR = Path(os.getenv("OMNI_MODELS_DIR") or Path(__file__).resolve().parent.parent / "models")
 
 
@@ -77,7 +79,12 @@ def _fetch(spec: ReadyModel, name: str, sha256: str, folder: Path) -> Path:
         return target
     if os.getenv("HF_HUB_OFFLINE") == "1":
         raise FileNotFoundError(f"{target} is missing and downloads are turned off (HF_HUB_OFFLINE=1)")
-    folder.mkdir(parents=True, exist_ok=True)
+    with file_lock(folder):      # two programs may start for the first time together: the second one waits
+        return target if target.exists() else _download(spec, name, sha256, target)
+
+
+def _download(spec: ReadyModel, name: str, sha256: str, target: Path) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_suffix(target.suffix + ".part")
     url = f"https://huggingface.co/{spec.repo}/resolve/{spec.revision}/{name}"
     print(f"   Downloading {target.name} (model total: {spec.megabytes} MB, only the first time)...")
@@ -100,9 +107,11 @@ def _splitter(tokenizer_json: Path, max_length: int) -> Callable[[str], list[int
 
     compact = tokenizer_json.with_suffix(".vocab.npz")
     if not compact.exists() and light_tokenizer.supported(json.loads(tokenizer_json.read_text(encoding="utf-8"))):
-        part = compact.with_suffix(".part")
-        light_tokenizer.write_vocabulary(tokenizer_json, part)
-        part.replace(compact)
+        with file_lock(tokenizer_json.parent):
+            if not compact.exists():
+                part = compact.with_suffix(".part")
+                light_tokenizer.write_vocabulary(tokenizer_json, part)
+                part.replace(compact)
     if compact.exists():
         return light_tokenizer.LightTokenizer(compact, max_length).encode
 

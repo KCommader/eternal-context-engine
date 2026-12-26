@@ -2,9 +2,10 @@
   "legacyEditor": false,
   "livePreview": true,
   "defaultViewMode": "preview",
-  "promptDelete": false,
+  "promptDelete": true,
   "showUnsupportedFiles": false,
   "attachmentFolderPath": "Archive/attachments",
   "newFileLocation": "current",
-  "alwaysUpdateLinks": true
+  "alwaysUpdateLinks": true,
+  "showInlineTitle": false
 }

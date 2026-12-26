@@ -747,7 +747,7 @@ def _discover_skills() -> list[SkillRecord]:
             continue
         for path in sorted(root.rglob("*.md")):
             try:
-                relative = str(path.relative_to(root))
+                relative = path.relative_to(root).as_posix()
             except ValueError:
                 relative = path.name
             if any(part in SKILL_EXCLUDE_DIRS for part in Path(relative).parts[:-1]):
@@ -902,7 +902,7 @@ def _list_vault(directory: str = "") -> list[str]:
     target = (VAULT_PATH / directory).resolve() if directory else VAULT_PATH.resolve()
     if not target.exists() or not target.is_dir():
         return []
-    return [str(p.relative_to(VAULT_PATH)) for p in sorted(target.rglob("*.md"))]
+    return [p.relative_to(VAULT_PATH).as_posix() for p in sorted(target.rglob("*.md"))]
 
 
 def _format_skill_summary(
@@ -1030,7 +1030,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             return (
                 f"Stored as **{tier_label}**.\n"
                 f"Category: {result.category} (confidence: {result.confidence:.0%})\n"
-                f"File: {target.relative_to(VAULT_PATH)}"
+                f"File: {target.relative_to(VAULT_PATH).as_posix()}"
             )
         except Exception as e:
             return f"Failed to store: {e}"
@@ -1393,7 +1393,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             )
             return (
                 "Updated active working set.\n"
-                f"File: {path.relative_to(VAULT_PATH)}\n\n"
+                f"File: {path.relative_to(VAULT_PATH).as_posix()}\n\n"
                 f"{_read_vault_file(ACTIVE_CONTEXT_PATH)}"
             )
         except Exception as e:
@@ -1412,7 +1412,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             )
             return (
                 "Recorded session handoff.\n"
-                f"File: {path.relative_to(VAULT_PATH)}\n\n"
+                f"File: {path.relative_to(VAULT_PATH).as_posix()}\n\n"
                 f"{_read_vault_file(SESSION_HANDOFF_PATH)}"
             )
         except Exception as e:
@@ -1430,7 +1430,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             )
             return (
                 "Verified vault file freshness.\n"
-                f"File: {path.relative_to(VAULT_PATH)}"
+                f"File: {path.relative_to(VAULT_PATH).as_posix()}"
             )
         except FileNotFoundError as e:
             return f"File not found: {e}"
@@ -1690,4 +1690,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    if os.name == "nt":      # Windows would use its old alphabet and break accents
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8", errors="replace")
     asyncio.run(main())

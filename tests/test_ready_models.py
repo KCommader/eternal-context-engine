@@ -1,5 +1,7 @@
 """The pinned models: a wrong file is never used, and a model change never mixes vectors."""
 import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,26 @@ def test_a_changed_download_is_deleted_and_refused(tmp_path, monkeypatch):
     assert list(folder.iterdir()) == []
     good = hashlib.sha256(source.read_bytes()).hexdigest()
     assert ready_models._fetch(spec, "onnx/model.onnx", good, folder).read_bytes() == source.read_bytes()
+
+
+def test_two_programs_starting_together_download_once(tmp_path, monkeypatch):
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"model" * 1000)
+    real_open, downloads = ready_models.urllib.request.urlopen, []
+
+    def slow_open(url, timeout):
+        downloads.append(url)
+        time.sleep(0.3)
+        return real_open(source.as_uri())
+
+    monkeypatch.setattr(ready_models.urllib.request, "urlopen", slow_open)
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    spec = next(iter(ready_models.READY.values()))
+    good = hashlib.sha256(source.read_bytes()).hexdigest()
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(ready_models._fetch, spec, "onnx/model.onnx", good, tmp_path / "models") for _ in range(4)]
+        assert all(job.result().read_bytes() == source.read_bytes() for job in jobs)
+    assert len(downloads) == 1
 
 
 def test_every_ready_model_is_pinned():

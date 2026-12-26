@@ -79,6 +79,10 @@ def _remove_state() -> None:
 def _is_process_running(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":      # there os.kill(pid, 0) sends Ctrl+C instead of asking
+        import psutil
+
+        return psutil.pid_exists(pid)
     try:
         os.kill(pid, 0)
         return True
@@ -409,7 +413,7 @@ def cmd_sentinel_start(args: argparse.Namespace) -> int:
     pid_file = RUNTIME_DIR / "sentinel.pid"
     if pid_file.exists():
         try:
-            existing_pid = int(pid_file.read_text().strip())
+            existing_pid = int(pid_file.read_text(encoding="utf-8").strip())
             if _is_process_running(existing_pid):
                 print(f"Sentinel already running (pid={existing_pid})")
                 return 0
@@ -457,7 +461,7 @@ def cmd_sentinel_stop(_: argparse.Namespace) -> int:
         return 0
 
     try:
-        pid = int(pid_file.read_text().strip())
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
     except Exception:
         print("Could not read sentinel pid file.")
         pid_file.unlink(missing_ok=True)
@@ -488,7 +492,7 @@ def cmd_sentinel_status(_: argparse.Namespace) -> int:
         return 0
 
     try:
-        pid = int(pid_file.read_text().strip())
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
     except Exception:
         print("sentinel: stopped (unreadable pid file)")
         return 0
@@ -506,7 +510,7 @@ def cmd_sentinel_status(_: argparse.Namespace) -> int:
 
 def cmd_mcp_start(args: argparse.Namespace) -> int:
     """Start MCP HTTP server as a background process (NAS / network mode)."""
-    state = json.loads(MCP_STATE_FILE.read_text()) if MCP_STATE_FILE.exists() else None
+    state = json.loads(MCP_STATE_FILE.read_text(encoding="utf-8")) if MCP_STATE_FILE.exists() else None
     if state and _is_process_running(int(state.get("pid", 0))):
         print(f"MCP server already running (pid={state['pid']})")
         print(f"MCP endpoint: http://0.0.0.0:{state.get('port', DEFAULT_MCP_PORT)}/mcp")
@@ -585,7 +589,7 @@ def cmd_mcp_stop(_: argparse.Namespace) -> int:
         return 0
 
     try:
-        state = json.loads(MCP_STATE_FILE.read_text())
+        state = json.loads(MCP_STATE_FILE.read_text(encoding="utf-8"))
     except Exception:
         MCP_STATE_FILE.unlink(missing_ok=True)
         return 0
@@ -614,7 +618,7 @@ def cmd_mcp_status(_: argparse.Namespace) -> int:
         return 0
 
     try:
-        state = json.loads(MCP_STATE_FILE.read_text())
+        state = json.loads(MCP_STATE_FILE.read_text(encoding="utf-8"))
     except Exception:
         print("mcp: stopped (unreadable state file)")
         return 0
@@ -965,6 +969,10 @@ def cmd_backup(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    if os.name == "nt":      # Windows would use its old alphabet and break accents
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8", errors="replace")
     parser = build_parser()
     args = parser.parse_args()
     return int(args.func(args))

@@ -37,6 +37,7 @@ import importlib.util
 import json
 import math
 import os
+import sys
 import re
 import threading
 import time
@@ -1698,7 +1699,7 @@ class OmniscienceEngine:
         persist_manifest: bool = True,
         invalidate_cache: bool = True,
     ) -> int:
-        rel = str(file_path.relative_to(self.vault))
+        rel = file_path.relative_to(self.vault).as_posix()
         content = file_path.read_text(encoding="utf-8", errors="ignore")
         content_hash = self._content_hash(content)
 
@@ -1798,7 +1799,7 @@ class OmniscienceEngine:
         throttle_sec = REINDEX_THROTTLE_MS / 1000.0
         failed = 0
         for n, file_path in enumerate(files, 1):
-            rel_path = str(file_path.relative_to(self.vault))
+            rel_path = file_path.relative_to(self.vault).as_posix()
             before = self._manifest.get(rel_path, {}).get("indexed_at")
             # One unreadable file (broken symlink, deleted mid-pass, bad encoding) must not
             # kill the whole pass: log it, skip it, keep going.
@@ -2575,7 +2576,7 @@ class OmniscienceEngine:
         ]
 
         for file_path in vault_md_files(self.vault):
-            rel = str(file_path.relative_to(self.vault))
+            rel = file_path.relative_to(self.vault).as_posix()
             lines.append(f"- [[{rel.replace(chr(92), '/')}]]")
 
         dash.write_text("\n".join(lines), encoding="utf-8")
@@ -2628,7 +2629,7 @@ class VaultWatcher(FileSystemEventHandler):
             try:
                 p = Path(path)
                 if not p.exists():
-                    self.engine.remove_file(str(p.relative_to(self.engine.vault)))
+                    self.engine.remove_file(p.relative_to(self.engine.vault).as_posix())
                     continue
                 self.engine.index_file(p)
             except Exception as exc:
@@ -2973,6 +2974,10 @@ def create_app(engine: OmniscienceEngine, host: str = API_HOST) -> FastAPI:
 
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 def main():
+    if os.name == "nt":      # Windows would use its old alphabet and break accents
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Omniscience Engine — Eternal Context for AI")
     parser.add_argument("--vault", default=DEFAULT_VAULT, help="Path to Obsidian vault")
     parser.add_argument("--watch", action="store_true", help="Watch vault + serve API")

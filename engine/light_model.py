@@ -33,9 +33,9 @@ def _snapshot(model_name: str) -> Path | None:
         from huggingface_hub import snapshot_download
 
         folder = Path(snapshot_download(model_name, local_files_only=True))
-        config = json.loads((folder / "config.json").read_text())
-        pooling = json.loads((folder / "1_Pooling" / "config.json").read_text())
-        steps = [m["type"].rsplit(".", 1)[-1] for m in json.loads((folder / "modules.json").read_text())]
+        config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+        pooling = json.loads((folder / "1_Pooling" / "config.json").read_text(encoding="utf-8"))
+        steps = [m["type"].rsplit(".", 1)[-1] for m in json.loads((folder / "modules.json").read_text(encoding="utf-8"))]
     except Exception:
         return None
     supported = (
@@ -141,7 +141,7 @@ def build(model_name: str) -> Path:
     folder = _snapshot(model_name)
     if folder is None:
         raise SystemExit(f"{model_name} is not downloaded, or is not a BERT model with mean pooling")
-    config = json.loads((folder / "config.json").read_text())
+    config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
     dim, eps = config["hidden_size"], config["layer_norm_eps"]
     weights = _weights(folder)
     constants, nodes = [], []

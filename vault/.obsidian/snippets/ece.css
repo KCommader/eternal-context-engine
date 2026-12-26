@@ -500,7 +500,8 @@ body.theme-dark {
 .theme-dark .graph-view.color-fill-unresolved{ color: #1e1e3a; }
 .theme-dark .graph-view.color-fill-focused   { color: #DFFF00; }
 .theme-dark .graph-view.color-fill-tag       { color: #4ade80; }
-.theme-dark .graph-view.color-line           { color: #1a1a30; }
+.theme-dark .graph-view.color-line           { color: #4a4a7a; }
+.theme-dark .graph-view.color-text           { color: #d8d8f0; }
 .theme-dark .graph-view.color-text           { color: #6666a0; }
 .theme-dark .graph-view.color-fill-highlight { color: #c4b5fd; }
 .theme-dark .graph-view.color-line-highlight { color: #8B5CF6; }
@@ -514,3 +515,4 @@ body.theme-dark {
   transition: background 0.2s;
 }
 ::-webkit-scrollbar-thumb:hover { background: #8B5CF6; }
+

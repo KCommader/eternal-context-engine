@@ -193,6 +193,10 @@ def live_index_ok(vault: Path, state: dict | None, wait_sec: int = 60) -> bool:
 
 
 def main() -> int:
+    if os.name == "nt":      # Windows would use its old alphabet and break accents
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Nightly maintenance")
     parser.add_argument("--python", default=sys.executable, help="Python executable")
     parser.add_argument("--vault", default=str(ROOT / "vault"), help="Vault path")

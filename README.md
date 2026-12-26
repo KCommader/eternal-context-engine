@@ -74,7 +74,7 @@ bash setup.sh
    The first start downloads the embedding model (579 MB) and reads your notes. Later starts work offline.
 3. Connect your AI (next section).
 
-On Windows use `.venv\Scripts\python` in place of `.venv/bin/python`, and create the environment by hand: `python -m venv .venv`, then `.venv\Scripts\pip install -r engine\requirements.txt`. Development and testing happen on Linux.
+On Windows run `powershell -ExecutionPolicy Bypass -File setup.ps1` in place of `bash setup.sh`, and use `.venv\Scripts\python` in place of `.venv/bin/python`. Development and testing happen on Linux; Windows and Mac have not been tested yet, so please open an issue if something fails there.
 
 ## Connect your AI
 
@@ -201,9 +201,17 @@ Everything is Markdown. The index in `.lancedb/` is built from it and can be del
 
 ## Obsidian
 
-ECE works without Obsidian, and Obsidian is the best way to look at your memory. Install it from [obsidian.md](https://obsidian.md) (free) and open the `vault/` folder, not the folder of the repository. It comes prepared:
+ECE works without Obsidian, and Obsidian is the best way to look at your memory. Install it from [obsidian.md](https://obsidian.md) (free) and open the `vault/` folder, not the folder of the repository.
 
-- **Graph view** with Ctrl/Cmd+G: Core in cyan, Knowledge in green, Archive in violet. The example notes are linked, so there is something to see on the first day.
+![A note and the graph side by side in Obsidian](assets/screenshots/vault-and-graph.png)
+
+![The whole vault as a graph, colored by folder](assets/screenshots/graph.png)
+
+*The notes in these pictures are invented examples.*
+
+It comes prepared:
+
+- **Graph view** with Ctrl/Cmd+G: Core in cyan, Knowledge in green, Archive in violet, Skills in orange. The example notes are linked, so there is something to see on the first day.
 - **Dark theme** with folder colors in the sidebar and styled callouts.
 - **`HOME.md`** as the starting page, and **`DASHBOARD.md`**, a list of your notes that ECE writes when it starts.
 - **Panels already on**: graph, backlinks, outline, properties, tags, templates and daily notes.

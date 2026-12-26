@@ -83,6 +83,10 @@ def _write_state(data: dict[str, Any]) -> None:
 def _is_process_running(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":      # there os.kill(pid, 0) sends Ctrl+C instead of asking
+        import psutil
+
+        return psutil.pid_exists(pid)
     try:
         os.kill(pid, 0)
         return True
