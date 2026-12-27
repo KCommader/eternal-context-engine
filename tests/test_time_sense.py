@@ -61,8 +61,8 @@ def test_latest_finds_the_newest_note(engine_instance, temp_vault, monkeypatch):
     folder = temp_vault / "Projects"
     folder.mkdir(exist_ok=True)
     old, new = folder / "orchard_2026-01-05.md", folder / "orchard_2026-12-20.md"
-    old.write_text("# Orchard status\n\nOrchard status report: orchard status is planting mango trees.\n")
-    new.write_text("# Orchard notes\n\nThe orchard now has avocado trees and a new fence.\n")
+    old.write_text("# Orchard status\n\nOrchard status report: orchard status is planting mango trees.\n", encoding="utf-8")
+    new.write_text("# Orchard notes\n\nThe orchard now has avocado trees and a new fence.\n", encoding="utf-8")
     monkeypatch.setattr(type(engine_instance), "_today", staticmethod(lambda: TODAY))
     try:
         for note in (old, new):

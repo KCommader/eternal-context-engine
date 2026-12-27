@@ -54,7 +54,7 @@ def test_every_ready_model_is_pinned():
 
 def test_changing_to_a_model_with_the_same_vector_size_starts_a_new_index(engine_instance, monkeypatch):
     record = Path(engine_instance.db_path) / "embedding_model.txt"
-    assert record.read_text() == engine.MODEL_NAME
+    assert record.read_text(encoding="utf-8") == engine.MODEL_NAME
     dropped = []
     monkeypatch.setattr(engine, "MODEL_NAME", "another/model-same-size")
     monkeypatch.setattr(type(engine_instance.db), "drop_table", lambda self, name: dropped.append(name))
@@ -66,7 +66,7 @@ def test_changing_to_a_model_with_the_same_vector_size_starts_a_new_index(engine
     finally:
         engine_instance._manifest = manifest
         monkeypatch.undo()
-        record.write_text(engine.MODEL_NAME)
+        record.write_text(engine.MODEL_NAME, encoding="utf-8")
 
 
 def test_the_compact_word_splitter_gives_the_same_ids():

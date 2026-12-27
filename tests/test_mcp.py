@@ -23,9 +23,9 @@ def _patch_env(tmp_path_factory):
     import os
     vault = tmp_path_factory.mktemp("vault")
     (vault / "Core").mkdir()
-    (vault / "Core" / "USER.md").write_text("# Test User\n")
+    (vault / "Core" / "USER.md").write_text("# Test User\n", encoding="utf-8")
     (vault / "Archive").mkdir()
-    (vault / "Archive" / "MEMORY.md").write_text("# Memory\n")
+    (vault / "Archive" / "MEMORY.md").write_text("# Memory\n", encoding="utf-8")
     (vault / "Skills").mkdir()
     os.environ.setdefault("OMNI_VAULT_PATH", str(vault))
     os.environ.setdefault("OMNI_ENGINE_URL", "http://127.0.0.1:8765")

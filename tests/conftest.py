@@ -40,12 +40,12 @@ def temp_vault(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "---\ntype: identity\n---\n\n# User\n\nTest user for ECE test suite.\n"
         "- Timezone: UTC\n- Stack: Python, FastAPI\n"
         "- Preference: local-first architecture, no cloud databases\n"
-        "- Operating system: Linux, with occasional macOS usage\n"
+        "- Operating system: Linux, with occasional macOS usage\n", encoding="utf-8"
     )
     (core / "SOUL.md").write_text(
         "---\ntype: identity\n---\n\n# Soul\n\nBe helpful. Be direct. No filler.\n"
         "Always prioritize accuracy over speed. When uncertain, say so.\n"
-        "Never make up information that isn't grounded in vault evidence.\n"
+        "Never make up information that isn't grounded in vault evidence.\n", encoding="utf-8"
     )
 
     # Knowledge files with distinct, searchable content
@@ -61,7 +61,7 @@ def temp_vault(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "## systemd Installation\n\n"
         "Copy the unit file to /etc/systemd/system/ and enable it.\n"
         "The engine starts on boot and restarts on crash.\n"
-        "Logs go to journald — view with journalctl -u ece.\n"
+        "Logs go to journald — view with journalctl -u ece.\n", encoding="utf-8"
     )
     (knowledge / "search-architecture.md").write_text(
         "---\ntype: knowledge\n---\n\n# Search Architecture\n\n"
@@ -75,7 +75,7 @@ def temp_vault(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "## Query Expansion\n\n"
         "Before searching, the engine expands queries with related terms\n"
         "from the vault vocabulary. This catches vocabulary mismatches\n"
-        "where the user's wording differs from the stored text.\n"
+        "where the user's wording differs from the stored text.\n", encoding="utf-8"
     )
     (knowledge / "privacy-model.md").write_text(
         "---\ntype: knowledge\n---\n\n# Privacy Model\n\n"
@@ -86,7 +86,7 @@ def temp_vault(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "## Rate Limiting\n\n"
         "Store operations are rate-limited to 30 writes per minute per agent.\n"
         "Duplicate content is detected and skipped automatically.\n"
-        "This prevents vault flooding from misbehaving AI agents.\n"
+        "This prevents vault flooding from misbehaving AI agents.\n", encoding="utf-8"
     )
 
     # Archive
@@ -96,7 +96,7 @@ def temp_vault(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "# Long-Term Memory\n\n"
         "- Prefer Python over Node for data pipelines\n"
         "- Local-first architecture is a core design principle\n"
-        "- Always use semantic versioning for releases\n"
+        "- Always use semantic versioning for releases\n", encoding="utf-8"
     )
 
     # Local (private namespace)
@@ -105,7 +105,7 @@ def temp_vault(tmp_path_factory: pytest.TempPathFactory) -> Path:
     (local / "private-notes.md").write_text(
         "# Private Notes\n\nThis should not appear in default searches.\n"
         "Contains personal information that must stay local.\n"
-        "Only visible when the local_only namespace is explicitly requested.\n"
+        "Only visible when the local_only namespace is explicitly requested.\n", encoding="utf-8"
     )
 
     return vault

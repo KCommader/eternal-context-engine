@@ -1,5 +1,7 @@
 """The screen can change notes, so every change must be exact, reversible and kept inside the vault."""
 import json
+import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -34,15 +36,15 @@ def vault(tmp_path):
     v = tmp_path / "vault"
     for folder in ("Core", "Knowledge", "Local", "Archive/memory", "Archive/short", "Skills/review"):
         (v / folder).mkdir(parents=True)
-    (v / "Core/USER.md").write_text("# User\n\nCooks at home.\n")
-    (v / "Knowledge/Database.md").write_text("---\ntype: note\n---\n\n# Database\n\nTables. See [[Units]].\n")
-    (v / "Knowledge/Units.md").write_text("# Units\n\nGrams first.\n")
-    (v / "Skills/review/SKILL.md").write_text("---\nname: review\n---\n\n# Anything\n")
-    (v / "Local/secret.md").write_text("# Secret\n\nprivate\n")
-    (v / "Archive/memory/2026-12.md").write_text(LOG)
-    (v / "Archive/short/2026-12-04.md").write_text("[2026-12-04T10:00:00] [gemini] The test server is down.\n")
+    (v / "Core/USER.md").write_text("# User\n\nCooks at home.\n", encoding="utf-8")
+    (v / "Knowledge/Database.md").write_text("---\ntype: note\n---\n\n# Database\n\nTables. See [[Units]].\n", encoding="utf-8")
+    (v / "Knowledge/Units.md").write_text("# Units\n\nGrams first.\n", encoding="utf-8")
+    (v / "Skills/review/SKILL.md").write_text("---\nname: review\n---\n\n# Anything\n", encoding="utf-8")
+    (v / "Local/secret.md").write_text("# Secret\n\nprivate\n", encoding="utf-8")
+    (v / "Archive/memory/2026-12.md").write_text(LOG, encoding="utf-8")
+    (v / "Archive/short/2026-12-04.md").write_text("[2026-12-04T10:00:00] [gemini] The test server is down.\n", encoding="utf-8")
     (v / "Archive/MEMORY.md").write_text(
-        f"# Memory\n\n{AUTO_START}\n\n- [2026-12-03T10:00:00] — note — a copy\n\n{AUTO_END}\n\n## Inbox\n_note_\n\n")
+        f"# Memory\n\n{AUTO_START}\n\n- [2026-12-03T10:00:00] — note — a copy\n\n{AUTO_END}\n\n## Inbox\n_note_\n\n", encoding="utf-8")
     return v
 
 
@@ -69,59 +71,59 @@ def test_the_map_shows_notes_and_memories_but_nothing_private(s):
 def test_forget_and_undo_leave_the_file_as_it_was(s, vault, n):
     memory = [r for r in s.rows() if r["kind"] == "mem"][n]
     path = vault / memory["id"].split("#")[0]
-    before = path.read_text()
+    before = path.read_text(encoding="utf-8")
     undo = s.forget(memory["id"])["undo"]
     assert memory["id"] not in {r["id"] for r in s.rows()}
     assert len([r for r in s.rows() if r["kind"] == "mem"]) == 3
     s.undo(undo)
-    assert path.read_text() == before
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_correct_changes_one_memory_and_says_who(s, vault):
     path = vault / "Archive/memory/2026-12.md"
     first = next(r for r in s.rows() if r["text"].startswith("We use PostgreSQL. Files"))
     done = s.correct(first["id"], "We use SQLite.\n- [2026-01-01T00:00:00] a line that looks like another memory\n\n# not a heading", "")
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert "- [2026-12-01T10:00:00 you] — decision — We use SQLite." in text and "Files were slow" not in text
     assert text.count("\n- [") == 3 and "We use PostgreSQL. Really." in text
     assert s.note(done["id"])["by"] == "you"
     s.undo(done["undo"])
-    assert path.read_text() == LOG
+    assert path.read_text(encoding="utf-8") == LOG
 
 
 def test_a_memory_that_starts_like_another_is_not_confused(s, vault):
     path = vault / "Archive/memory/2026-12.md"
-    path.write_text("- [2026-12-02T10:00:00] — a — Blue car\n- [2026-12-02T10:00:00] — a — Blue\n")
+    path.write_text("- [2026-12-02T10:00:00] — a — Blue car\n- [2026-12-02T10:00:00] — a — Blue\n", encoding="utf-8")
     s.forget(rows(s)["Blue"]["id"])
-    assert path.read_text() == "- [2026-12-02T10:00:00] — a — Blue car\n"
+    assert path.read_text(encoding="utf-8") == "- [2026-12-02T10:00:00] — a — Blue car\n"
 
 
 def test_correct_a_note_keeps_its_properties_and_refuses_old_versions(s, vault):
     path, id_ = vault / "Knowledge/Database.md", "Knowledge/Database.md"
-    before, note = path.read_text(), s.note(id_)
+    before, note = path.read_text(encoding="utf-8"), s.note(id_)
     assert "type: note" not in note["text"]
     undo = s.correct(id_, "# Database\n\nNew.", note["version"])["undo"]
-    assert path.read_text() == "---\ntype: note\n---\n\n# Database\n\nNew.\n"
+    assert path.read_text(encoding="utf-8") == "---\ntype: note\n---\n\n# Database\n\nNew.\n"
     with pytest.raises(screen_module.HTTPException) as e:
         s.correct(id_, "too late", note["version"])
-    assert e.value.status_code == 409 and "New." in path.read_text()
+    assert e.value.status_code == 409 and "New." in path.read_text(encoding="utf-8")
     s.undo(undo)
-    assert path.read_text() == before
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_a_forgotten_note_goes_to_the_trash_and_comes_back(s, vault):
     path = vault / "Knowledge/Units.md"
-    before = path.read_text()
+    before = path.read_text(encoding="utf-8")
     undo = s.forget("Knowledge/Units.md")["undo"]
     assert not path.exists() and list((vault.parent / ".omniscience/trash").glob("*/note.md"))
     s.undo(undo)
-    assert path.read_text() == before
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_only_the_vault_can_be_touched(s, vault, tmp_path):
     outside = tmp_path / "project"
     outside.mkdir()
-    (outside / "README.md").write_text("# Mine\n")
+    (outside / "README.md").write_text("# Mine\n", encoding="utf-8")
     (vault / "Projects").mkdir()
     try:
         (vault / "Projects/linked").symlink_to(outside)
@@ -134,7 +136,7 @@ def test_only_the_vault_can_be_touched(s, vault, tmp_path):
                  lambda: s.note("/etc/passwd"), lambda: s.undo("../../project"), lambda: s.note("Archive/memory/2026-12.md")):
         with pytest.raises(screen_module.HTTPException):
             call()
-    assert (outside / "README.md").read_text() == "# Mine\n" and (vault / "Core/USER.md").exists()
+    assert (outside / "README.md").read_text(encoding="utf-8") == "# Mine\n" and (vault / "Core/USER.md").exists()
 
 
 def test_remember_says_you_and_is_not_saved_twice(s, vault):
@@ -146,7 +148,7 @@ def test_remember_says_you_and_is_not_saved_twice(s, vault):
 
 def test_the_forgotten_copy_leaves_the_index_page_too(s, vault):
     s.forget(next(r["id"] for r in s.rows() if r["by"] == "codex"))
-    page = (vault / "Archive/MEMORY.md").read_text()
+    page = (vault / "Archive/MEMORY.md").read_text(encoding="utf-8")
     assert "Really" not in page and "a copy" not in page and "PostgreSQL" in page and page.endswith("## Inbox\n_note_\n\n")
 
 
@@ -159,7 +161,7 @@ def test_ticking_a_next_step(s, vault):
     s.step("Test the **export**", True)
     assert [n["done"] for n in s.handoff()["next"]] == [True, False] and read_handoff(vault)["summary"] == "Search works."
     s.step("Test the **export**", False)
-    assert "[x]" not in (vault / "Core/SESSION_HANDOFF.md").read_text()
+    assert "[x]" not in (vault / "Core/SESSION_HANDOFF.md").read_text(encoding="utf-8")
 
 
 def test_use_is_remembered_after_a_restart(s, vault):
@@ -184,7 +186,7 @@ def test_long_term_entries_keep_working_with_a_name(vault):
     from memory_classifier import already_saved
 
     write_to_tier("Paint it blue", MemoryTier.LONG_TERM, vault, "choice", "Claude Code] — x")
-    assert "Claude-Code-x] — choice — Paint it blue" in (vault / "Archive/MEMORY.md").read_text()
+    assert "Claude-Code-x] — choice — Paint it blue" in (vault / "Archive/MEMORY.md").read_text(encoding="utf-8")
     assert already_saved("Paint it blue", MemoryTier.LONG_TERM, vault)
 
 
@@ -353,17 +355,35 @@ def test_the_window_explains_itself_while_the_engine_starts(monkeypatch, works):
     assert len(seen) == (2 if works else 1) and (works or states[-1]["log"] == "the reason")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
+def test_the_windows_icon_points_to_this_copy(monkeypatch, tmp_path):
+    import subprocess
+
+    import app_window
+
+    link = tmp_path / "ECE.lnk"
+    monkeypatch.setattr(app_window, "_places", lambda: [link])
+    app_window.install(sys.executable)
+    seen = subprocess.run(["powershell", "-NoProfile", "-Command",
+                           "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:ECE_LINK);$s.TargetPath;$s.Arguments"],
+                          env=os.environ | {"ECE_LINK": str(link)}, capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+    assert "python" in seen[0].lower() and seen[1] == f'"{app_window.ENGINE / "omniscience.py"}" app'
+    app_window.uninstall()
+    assert not link.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux and Mac")
 def test_the_icon_points_to_this_copy(monkeypatch, tmp_path):
     import app_window
 
     monkeypatch.setattr(app_window.sys, "platform", "linux")
     monkeypatch.setattr(app_window, "os", SimpleNamespace(name="posix", environ={"XDG_DATA_HOME": str(tmp_path)}))
     app_window.install("/opt/my python/bin/python")
-    entry = (tmp_path / "applications/ece.desktop").read_text()
+    entry = (tmp_path / "applications/ece.desktop").read_text(encoding="utf-8")
     assert f'Exec="/opt/my python/bin/python" "{app_window.ENGINE}/omniscience.py" app' in entry
     app_window.uninstall()
     assert not (tmp_path / "applications/ece.desktop").exists()
     app_window._mac_app(tmp_path / "ECE.app", "/opt/my python/bin/python")
     import plistlib
     assert plistlib.loads((tmp_path / "ECE.app/Contents/Info.plist").read_bytes())["CFBundleExecutable"] == "ECE"
-    assert "exec '/opt/my python/bin/python'" in (tmp_path / "ECE.app/Contents/MacOS/ECE").read_text()
+    assert "exec '/opt/my python/bin/python'" in (tmp_path / "ECE.app/Contents/MacOS/ECE").read_text(encoding="utf-8")

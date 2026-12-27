@@ -52,7 +52,7 @@ def _read_state() -> dict | None:
 def run_doctor(python_bin: str, vault: Path) -> int:
     cmd = [python_bin, str(ROOT / "engine" / "omniscience.py"), "doctor", "--vault", str(vault)]
     _log("doctor: start")
-    proc = subprocess.run(cmd, cwd=str(ROOT), text=True, capture_output=True)
+    proc = subprocess.run(cmd, cwd=str(ROOT), text=True, capture_output=True, encoding="utf-8", errors="replace")
     if proc.stdout:
         _log("doctor: stdout begin")
         for ln in proc.stdout.splitlines():
@@ -149,7 +149,7 @@ def trash_old_quarantine(db_dir: Path, keep_days: int = 7) -> int:
     trashed = 0
     for folder in qdir.iterdir():
         if folder.is_dir() and folder.stat().st_mtime < cutoff:
-            r = subprocess.run(["gio", "trash", str(folder)], capture_output=True, text=True)
+            r = subprocess.run(["gio", "trash", str(folder)], capture_output=True, text=True, encoding="utf-8")
             _log(f"quarantine: trashed {folder.name}" if r.returncode == 0
                  else f"quarantine: could not trash {folder.name}: {r.stderr.strip()}")
             trashed += r.returncode == 0

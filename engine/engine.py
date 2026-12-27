@@ -207,7 +207,7 @@ def detect_hardware_profile() -> HardwareProfile:
     if thermal_temp_c is None:
         try:
             for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
-                raw = zone.read_text().strip()
+                raw = zone.read_text(encoding="utf-8").strip()
                 if raw:
                     thermal_temp_c = int(raw) / 1000.0
                     break

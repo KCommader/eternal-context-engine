@@ -103,7 +103,7 @@ class TestFullPipeline:
         note.write_text(
             "---\ntype: knowledge\n---\n\n# Quokka ledger\n\n"
             + "The quokka ledger tracks marsupial sightings on Rottnest Island, "
-            "with counts, dates and the observer for each entry. " * 4
+            "with counts, dates and the observer for each entry. " * 4, encoding="utf-8"
         )
         engine_instance.index_file(note)
         assert engine_instance.table.count_rows("path = 'Knowledge/zz-temporary-quokka.md'") > 0

@@ -28,7 +28,7 @@ def test_watcher_accepts_notes_when_the_vault_sits_under_an_ignored_name(tmp_pat
 
 def test_change_arriving_during_a_flush_is_kept(tmp_path):
     first, second = tmp_path / "a.md", tmp_path / "b.md"
-    first.write_text("a"), second.write_text("b")
+    first.write_text("a", encoding="utf-8"), second.write_text("b", encoding="utf-8")
     seen = []
     fake = SimpleNamespace(vault=tmp_path, table=SimpleNamespace(count_rows=lambda: 0),
                            _update_dashboard=lambda *a: None)
@@ -79,7 +79,7 @@ continuation of first
 
 def _vault(tmp_path):
     (tmp_path / "Archive").mkdir()
-    (tmp_path / "Archive" / "MEMORY.md").write_text(OLD)
+    (tmp_path / "Archive" / "MEMORY.md").write_text(OLD, encoding="utf-8")
     return tmp_path
 
 
@@ -87,32 +87,32 @@ def test_convert_then_rollover_loses_nothing(tmp_path):
     vault = _vault(tmp_path)
     memory = vault / "Archive" / "MEMORY.md"
     memory_files.convert(vault, "## Log start")
-    july = (vault / "Archive" / "memory" / "2026-07.md").read_text()
+    july = (vault / "Archive" / "memory" / "2026-07.md").read_text(encoding="utf-8")
     assert "second" in july and "undated bullet" in july
-    assert "keep me on top" in memory.read_text()
-    with memory.open("a") as f:
+    assert "keep me on top" in memory.read_text(encoding="utf-8")
+    with memory.open("a", encoding="utf-8") as f:
         f.write("- [2026-12-24T09:00:00] — decision — appended by an AI\nwith a second line\n")
     assert memory_files.rollover(vault) == 1
-    december = (vault / "Archive" / "memory" / "2026-12.md").read_text()
+    december = (vault / "Archive" / "memory" / "2026-12.md").read_text(encoding="utf-8")
     assert "appended by an AI\nwith a second line" in december and "third" in december
     assert memory_files.rollover(vault) == 0
-    assert december == (vault / "Archive" / "memory" / "2026-12.md").read_text()
+    assert december == (vault / "Archive" / "memory" / "2026-12.md").read_text(encoding="utf-8")
 
 
 def test_rollover_refuses_a_file_without_markers(tmp_path):
     vault = _vault(tmp_path)
     with pytest.raises(RuntimeError):
         memory_files.rollover(vault)
-    assert (vault / "Archive" / "MEMORY.md").read_text() == OLD
+    assert (vault / "Archive" / "MEMORY.md").read_text(encoding="utf-8") == OLD
 
 
 def test_link_check(tmp_path):
     (tmp_path / "Core").mkdir()
-    (tmp_path / "Core" / "a.md").write_text("[[b]] [[gone]] [x](b.md) [y](nope.md) [z](https://e.com) `[[code]]`")
-    (tmp_path / "Core" / "b.md").write_text("ok")
+    (tmp_path / "Core" / "a.md").write_text("[[b]] [[gone]] [x](b.md) [y](nope.md) [z](https://e.com) `[[code]]`", encoding="utf-8")
+    (tmp_path / "Core" / "b.md").write_text("ok", encoding="utf-8")
     assert link_check.broken_links(tmp_path) == [("Core/a.md", "gone"), ("Core/a.md", "nope.md")]
     assert link_check.write_report(tmp_path) == 2
-    (tmp_path / "Core" / "a.md").write_text("[[b]]")
+    (tmp_path / "Core" / "a.md").write_text("[[b]]", encoding="utf-8")
     assert link_check.write_report(tmp_path) == 0
     assert not (tmp_path / "Core" / "BROKEN_LINKS.md").exists()
 
