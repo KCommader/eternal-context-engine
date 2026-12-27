@@ -67,6 +67,7 @@ import json
 import os
 import sys
 import asyncio
+import time
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -882,6 +883,29 @@ def _headers() -> dict:
     return h
 
 
+_SEEN: dict[str, float] = {}
+_TASKS: set[asyncio.Task] = set()
+
+
+async def _say_hello(name: str) -> None:
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            (await client.post(f"{ENGINE_URL}/app/api/seen", headers=_headers())).raise_for_status()
+    except Exception:
+        _SEEN.pop(name, None)      # the engine is off or older: try again with the next call
+
+
+def _connected() -> None:
+    """Tell the ECE screen which AI is using the memory, at most once a minute and without making it wait."""
+    name, now = CLIENT.get(), time.monotonic()
+    if not name or now - _SEEN.get(name, -60.0) < 60:
+        return
+    _SEEN[name] = now
+    task = asyncio.get_running_loop().create_task(_say_hello(name))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+
+
 async def _engine_search(
     query: str,
     k: int = 5,
@@ -1547,6 +1571,7 @@ async def handle_jsonrpc(request: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
 
     elif method == "tools/call":
+        _connected()
         result_text = await handle_tool_call(
             params.get("name", ""),
             params.get("arguments", {})
@@ -1593,7 +1618,7 @@ async def run_stdio() -> None:
     """Local transport. Claude Code / Claude Desktop spawns this as a child process."""
     while True:
         try:
-            line = sys.stdin.readline()
+            line = await asyncio.to_thread(sys.stdin.readline)      # waiting here must not stop the rest
         except EOFError:
             break
         if not line:

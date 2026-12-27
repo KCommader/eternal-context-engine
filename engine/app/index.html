@@ -7,9 +7,9 @@
 <header><img src="/app/icon.png" alt="" width="30" height="30"><h1 class="logo">ECE</h1><span class="state" id="count"></span><span class="ais" id="ais"></span></header>
 <main class="stage" id="stage">
  <div class="ask"><form id="form"><input id="q" aria-label="Ask your memory" autocomplete="off" placeholder="Ask, or type &quot;remember…&quot;"><button class="go">Ask</button></form><div class="tries" id="tries"></div></div>
- <canvas id="c" role="img" aria-label="Your memory. Notes near the center were used recently, notes at the edge are older. Use All notes for a list."></canvas>
+ <canvas id="c" role="img" aria-label="Your memory. Notes near the center were used recently, notes at the edge are older. Drag a dot, drag the map, scroll to zoom. Use All notes for a list."></canvas>
  <div class="list" id="list" hidden></div><div class="answers" id="answers" aria-live="polite" hidden></div>
- <div class="tools" id="tools"><div class="key" id="key"></div><button class="act" id="grow">Watch it grow</button><button class="act" id="all" aria-pressed="false">All notes</button></div>
+ <div class="tools" id="tools"><div class="key" id="key"></div><button class="act" id="fit" hidden>Center the map</button><button class="act" id="grow">Watch it grow</button><button class="act" id="all" aria-pressed="false">All notes</button></div>
  <aside class="sheet" id="sheet" aria-label="Note" tabindex="-1" hidden></aside>
 </main>
 <div class="side">

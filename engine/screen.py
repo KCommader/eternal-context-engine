@@ -44,7 +44,7 @@ SAFE = {"Content-Security-Policy": "default-src 'none'; script-src 'self'; style
 CORE = {"Core/USER.md": "You", "Core/SOUL.md": "How the AI behaves", "Core/COMPANY-SOUL.md": "The project",
         "Core/ACTIVE_CONTEXT.md": "Right now"}
 HIDDEN = {"DASHBOARD.md", "HOME.md", "Core/FRESHNESS.md", SESSION_HANDOFF_PATH}
-SHOWN = {"core": 4, "know": 36, "mem": 24, "skill": 10}      # how many of each kind fit on the map
+SHOWN = {"core": 4, "know": 70, "mem": 40, "skill": 16}      # how many of each kind fit on the map
 MAX_NOTE = 2_000_000
 
 # One saved memory, in the shapes the engine writes:
@@ -634,6 +634,14 @@ def add_screen(app: FastAPI, screen: Screen, require_role: Callable[[str, str | 
     def note(id: str, authorization: str | None = key):
         require_role("read", authorization)
         return JSONResponse(screen.note(id))
+
+    @app.post("/app/api/seen")
+    def seen(authorization: str | None = key, name: str = Header(default="", alias="X-Agent-Name")):
+        require_role("read", authorization)
+        name = re.sub(r"[^\w .-]", "", name)[:40].strip()
+        if name:
+            screen.usage.saw([], name)
+        return {"ok": bool(name)}
 
     @app.post("/app/api/ask")
     def ask(req: Question, authorization: str | None = key):

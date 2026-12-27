@@ -243,6 +243,74 @@ def test_an_engine_with_a_key_counts_as_running(monkeypatch):
     assert answer(401) and answer(404) is None
 
 
+def test_any_use_of_a_connected_ai_shows_it_as_connected(client, monkeypatch):
+    import asyncio
+
+    import mcp_server
+
+    asked = []
+
+    class Web:
+        def __init__(self, **_): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): pass
+        async def post(self, url, headers):
+            asked.append(headers["X-Agent-Name"])
+            assert url.endswith("/app/api/seen")
+            return client.post("/app/api/seen", headers=headers)
+
+    async def two_calls():
+        mcp_server.CLIENT.set("robot-one")
+        mcp_server._connected()
+        mcp_server._connected()
+        await asyncio.gather(*mcp_server._TASKS)
+
+    monkeypatch.setattr(mcp_server.httpx, "AsyncClient", Web)
+    asyncio.run(two_calls())
+    assert asked == ["robot-one"]
+    assert "robot-one" in [name for name, _ in client.get("/app/api/map").json()["agents"]]
+    assert client.post("/app/api/seen").json() == {"ok": False}
+
+
+def test_a_program_that_only_loads_its_context_is_seen_while_it_waits(vault):
+    """The real server as an AI program starts it: its input stays open between messages."""
+    import os
+    import queue
+    import subprocess
+    import sys
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    calls = queue.Queue()
+
+    class Engine(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.put((self.path, self.headers["X-Agent-Name"]))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    web = HTTPServer(("127.0.0.1", 0), Engine)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    server = subprocess.Popen([sys.executable, str(screen_module.PAGE.parent / "mcp_server.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                              env=os.environ | {"OMNI_ENGINE_URL": f"http://127.0.0.1:{web.server_port}", "OMNI_VAULT_PATH": str(vault)})
+    try:
+        for i, (method, params) in enumerate([("initialize", {"clientInfo": {"name": "codex-mcp-client"}}),
+                                              ("tools/call", {"name": "freshness_report", "arguments": {}})]):
+            server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n")
+            server.stdin.flush()
+            assert json.loads(server.stdout.readline())["id"] == i
+        assert calls.get(timeout=10) == ("/app/api/seen", "codex-mcp-client")
+        server.stdin.close()
+        assert server.wait(timeout=10) == 0
+    finally:
+        server.kill()
+        web.shutdown()
+
+
 # ── The icon ──────────────────────────────────────────────────────────────────
 def test_the_window_opens_at_once_when_the_engine_is_up(monkeypatch):
     import app_window
