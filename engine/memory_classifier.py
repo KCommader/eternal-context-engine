@@ -245,12 +245,15 @@ def write_to_tier(content: str, tier: MemoryTier, vault: Path, category: str = "
 
     if tier == MemoryTier.LONG_TERM:
         # Long-term: append as a structured bullet (dated, categorized)
-        entry = f"- [{now_iso}] — {category} — {content.strip()}\n"
+        who = re.sub(r"[^\w.:-]+", "-", source).strip("-")[:40]
+        entry = f"- [{now_iso}{' ' + who if who else ''}] — {category} — {content.strip()}\n"
     else:
         # Cache + short-term: timestamped log entry
         entry = f"[{now_iso}] [{source}] {content.strip()}\n"
 
-    with open(target, "a", encoding="utf-8") as f:
+    from context_state import file_lock
+
+    with file_lock(target), open(target, "a", encoding="utf-8") as f:
         f.write(entry)
 
     return target

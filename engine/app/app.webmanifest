@@ -1,0 +1,3 @@
+{"name": "ECE", "short_name": "ECE", "description": "Your AIs' memory", "id": "/app", "start_url": "/app", "scope": "/app",
+ "display": "standalone", "background_color": "#07070f", "theme_color": "#07070f",
+ "icons": [{"src": "/app/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}]}

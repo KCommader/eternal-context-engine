@@ -8,6 +8,8 @@ Commands:
   start            Start background engine process
   stop             Stop background engine process
   status           Show process status
+  app              Open the ECE window (starts the engine if needed)
+  install-app      Put the ECE icon with your other programs
   doctor           Validate local setup
   logs             Show recent log output
   sentinel-start   Start engine sentinel in background
@@ -101,13 +103,18 @@ def _wait_for_exit(pid: int, timeout_sec: float) -> bool:
 
 def _health(state: dict[str, Any]) -> dict[str, Any] | None:
     """What the engine says about itself, or None while it is not answering."""
+    import urllib.error
     import urllib.request
 
     host = state.get("host", DEFAULT_HOST)
+    headers = {"Authorization": f"Bearer {os.environ['OMNI_API_KEY']}"} if os.getenv("OMNI_API_KEY") else {}
     host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
     try:
-        with urllib.request.urlopen(f"http://{host}:{state.get('port', DEFAULT_PORT)}/health", timeout=3) as resp:
+        url = f"http://{host}:{state.get('port', DEFAULT_PORT)}/health"
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3) as resp:
             return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:      # it is up, and asks for a key this terminal does not have
+        return {"files": "unknown number of"} if exc.code in (401, 403) else None
     except (OSError, ValueError):
         return None
 
@@ -226,6 +233,41 @@ def cmd_start(args: argparse.Namespace) -> int:
     print(f"Endpoint: http://{args.host}:{args.port}")
     print(f"Log: {LOG_FILE}")
     return 0
+
+
+def cmd_app(args: argparse.Namespace) -> int:
+    """Open the ECE window. Whatever state the engine is in, the person sees a page that says so."""
+    import app_window
+
+    def state() -> dict[str, Any]:
+        return _read_state() or {"host": DEFAULT_HOST, "port": args.port}
+
+    def start() -> tuple[bool, str]:
+        unit = app_window.service_unit()
+        if unit:
+            worked = subprocess.run(["systemctl", "--user", "start", unit], capture_output=True).returncode == 0
+        else:
+            current = _read_state()
+            if current and _is_process_running(int(current.get("pid", 0))):
+                return True, ""      # it is loading
+            options = ["start", "--vault", args.vault, "--port", str(args.port)]
+            worked = cmd_start(build_parser().parse_args(options)) == 0
+        log = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()[-12:] if LOG_FILE.exists() else []
+        return worked, "\n".join(log)
+
+    return app_window.open_app(int(state().get("port", args.port)), lambda: _health(state()) is not None, start)
+
+
+def cmd_install_app(_: argparse.Namespace) -> int:
+    import app_window
+
+    return app_window.install()
+
+
+def cmd_uninstall_app(_: argparse.Namespace) -> int:
+    import app_window
+
+    return app_window.uninstall()
 
 
 def cmd_reindex(args: argparse.Namespace) -> int:
@@ -686,6 +728,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", help="Show current status")
     p_status.set_defaults(func=cmd_status)
+
+    p_app = sub.add_parser("app", help="Open the ECE window (starts the engine if needed)")
+    p_app.add_argument("--vault", default=str(DEFAULT_VAULT), help="Vault path")
+    p_app.add_argument("--port", type=int, default=DEFAULT_PORT, help="API port")
+    p_app.set_defaults(func=cmd_app)
+
+    p_icon = sub.add_parser("install-app", help="Put the ECE icon with your other programs")
+    p_icon.set_defaults(func=cmd_install_app)
+
+    p_noicon = sub.add_parser("uninstall-app", help="Remove the ECE icon")
+    p_noicon.set_defaults(func=cmd_uninstall_app)
 
     p_doc = sub.add_parser("doctor", help="Validate setup")
     p_doc.add_argument("--vault", default=str(DEFAULT_VAULT), help="Vault path")

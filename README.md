@@ -64,7 +64,7 @@ In development since late 2025. The history of this repository starts with the f
 ## What it does
 
 ```
- Your notes (Markdown)  <-->  Obsidian: read, edit, see the graph
+ Your notes (Markdown)  <-->  the ECE screen, or Obsidian: see, ask, correct
           |
           v
  ECE engine: indexes every note on your computer (LanceDB + BM25)
@@ -76,6 +76,7 @@ In development since late 2025. The history of this repository starts with the f
  The AI remembers you. Every session. On every machine.
 ```
 
+- **It has its own window.** See what your AIs know, ask it questions, and correct or forget anything. Obsidian works too, if you prefer it.
 - **Write notes in Markdown.** The engine indexes them by itself, a few seconds after you save.
 - **The AI searches your vault** and gets the passage it needs, with its file and section.
 - **The AI saves what matters.** Facts, preferences and decisions go to your vault, where you can read, correct or delete them.
@@ -91,7 +92,7 @@ In development since late 2025. The history of this repository starts with the f
 
 ## Contents
 
-**Start:** [Quick start](#quick-start) · [Using ECE day to day](#using-ece-day-to-day) · [Commands](#commands) · [Connect your AI](#connect-your-ai) · [Which embedding model to use](#embedding-models) · [Obsidian](#obsidian)
+**Start:** [Quick start](#quick-start) · [The ECE screen](#the-ece-screen) · [Using ECE day to day](#using-ece-day-to-day) · [Commands](#commands) · [Connect your AI](#connect-your-ai) · [Which embedding model to use](#embedding-models) · [Obsidian](#obsidian)
 
 **Understand:** [Surviving compaction](#surviving-compaction) · [The vault](#the-vault) · [Memory tiers](#memory-tiers) · [How search works](#how-search-works) · [Privacy and security](#privacy-and-security) · [How it is built](#how-it-is-built)
 
@@ -107,13 +108,14 @@ cd eternal-context-engine
 bash setup.sh
 ```
 
-`setup.sh` creates `.venv`, installs what is needed and creates your vault files. Then:
+`setup.sh` creates `.venv`, installs what is needed, creates your vault files and adds the ECE icon to your programs. Then:
 
 1. Fill in `vault/Core/USER.md` (who you are), `vault/Core/SOUL.md` (how the AI should behave) and `vault/Core/COMPANY-SOUL.md` (your organization or project).
-2. Start the engine:
+2. Open ECE with its icon, or from the terminal:
 
    ```bash
-   .venv/bin/python engine/omniscience.py start
+   .venv/bin/python engine/omniscience.py app      # starts the engine and opens the window
+   .venv/bin/python engine/omniscience.py start    # only the engine, without a window
    ```
 
    The first start downloads the embedding model (579 MB) and reads your notes. Later starts work offline.
@@ -126,6 +128,51 @@ bash setup.sh
    For the others, see [Connect your AI](#connect-your-ai).
 
 On Windows run `powershell -ExecutionPolicy Bypass -File setup.ps1` in place of `bash setup.sh`, and use `.venv\Scripts\python` in place of `.venv/bin/python`. Development and testing happen on Linux; Windows and Mac have not been tested yet, so please open an issue if something fails there.
+
+## The ECE screen
+
+ECE has its own window. Open it with the **ECE icon**, next to your other programs, or with `omniscience.py app`. There is nothing else to install.
+
+![The ECE screen: a map of the memory, with the newest notes near the center](assets/screenshots/screen.png)
+
+**The map is time.** In the center is what every AI loads first: who you are, how the AI should behave, the project. The farther a note is from the center, the longer it has gone unused. Green is notes, violet is decisions and facts, amber is skills. In a large vault the map shows the most recent notes and some from each age; **All notes** lists every one.
+
+**Ask it something** and the notes that answer light up and come forward, with who saved them and when. It is the same search your AIs use, so you see what they would find.
+
+![A question, and the three notes that answer it](assets/screenshots/screen-ask.png)
+
+| On the screen | What it does |
+|---|---|
+| **Ask** | Searches your memory by meaning and by exact words |
+| **remember …** in the same box | Saves a fact for good, in your name |
+| **Where you left off** | The last handoff and its next steps. Tick a step and every AI sees it as done |
+| **Continue in any AI** | Copies the sentence that makes a connected AI pick up from there |
+| **What your AIs learned** | What was saved, by which AI and when. **Correct** it or **Forget** it |
+| **Watch it grow** | Replays your memory from the first day |
+| **Top right** | The AIs that use this memory. Green means in the last 15 minutes |
+| **Open in Obsidian** | Opens that note there, if you use it |
+
+**You cannot lose a note by accident.** Everything you correct or forget is first copied to `.omniscience/trash`, and the message at the bottom has an Undo button. That copy stays until you delete it, so empty the folder yourself when something has to be gone completely.
+
+**It opens even when the engine is off.** The icon looks for the engine, starts it if needed and shows a waiting page meanwhile. If it cannot start, that page says why. If the engine stops while the window is open, the window says so and comes back by itself.
+
+The screen changes the same Markdown files Obsidian and your AIs use. It loads nothing from the internet. Notes in `vault/Local/` are not shown, and a folder that is only linked into the vault can be read but not changed.
+
+### On your phone
+
+The memory stays on your computer and the phone opens the same screen from there. The computer has to be on.
+
+1. On the computer, stop the engine and start it with a key of your choice, open to your network:
+
+   ```bash
+   .venv/bin/python engine/omniscience.py stop
+   OMNI_API_KEY=a-long-key .venv/bin/python engine/omniscience.py start --host 0.0.0.0
+   ```
+
+2. On the phone, open `http://ADDRESS-OF-THE-COMPUTER:8765/app` and type the key once. Add it to the home screen from the menu of the browser.
+3. AI programs on the computer now need the key too: set the same `OMNI_API_KEY` in their ECE entry.
+
+The connection is not encrypted by itself. Use it on a network you trust; away from home, use a private network such as Tailscale or WireGuard, and never open the port to the internet.
 
 ## Using ECE day to day
 
@@ -178,10 +225,11 @@ echo "alias ece='$PWD/.venv/bin/python $PWD/engine/omniscience.py'" >> ~/.bashrc
 
 Open a new terminal, and `ece status` does the same as the long version. Add `--help` to any command to see all its options.
 
-**The four you will use most**
+**The five you will use most**
 
 | When | Command |
 |---|---|
+| You want to see your memory | `app`, or the icon |
 | You turned the computer on | `start` |
 | You want to know if it is working | `status` |
 | Something looks wrong | `doctor`, then `logs` |
@@ -191,6 +239,8 @@ Open a new terminal, and `ece status` does the same as the long version. Add `--
 
 | Command | What it does | When to use it |
 |---|---|---|
+| `app` | Opens the ECE window, and starts the engine first if it is off | Any time. The icon does the same |
+| `install-app`, `uninstall-app` | Adds or removes the ECE icon | If you moved the folder, or do not want the icon |
 | `start` | Starts the engine in the background. It reads new and changed notes and then watches the vault | After turning the computer on, unless you [installed the service](#run-it-all-the-time) |
 | `start --foreground` | The same, attached to the terminal | To watch what it does. Ctrl+C stops it |
 | `status` | Shows whether it is running and how many notes it has | To check that it is alive |
@@ -349,7 +399,7 @@ It notices the new model, starts a new index and reads the vault again. Your not
 
 ## Obsidian
 
-ECE works without Obsidian, but this is the best way to live in your memory: the graph grows as your work does. Install it from [obsidian.md](https://obsidian.md) (free) and open the `vault/` folder, not the folder of the repository.
+You have two ways to see your memory, and you can use both at once because they open the same files. [The ECE screen](#the-ece-screen) is for asking, correcting and seeing what your AIs know. Obsidian is for writing: a full editor, with its graph and plugins. Install it from [obsidian.md](https://obsidian.md) (free) and open the `vault/` folder, not the folder of the repository.
 
 **This is how it looks when you open it:**
 
@@ -457,6 +507,7 @@ New and edited notes are searchable a few seconds after you save them.
 ## Privacy and security
 
 - **Only your computer can connect.** The engine listens on `127.0.0.1` and refuses to listen on a network without a key.
+- **The screen follows the same rules.** Notes are shown as text and can never run as code, and only files inside the vault can be changed.
 - **Web pages are kept out.** A page open in your browser cannot query the engine: requests from other sites and unknown host names are refused. Allow your own with `OMNI_ALLOWED_ORIGINS` and `OMNI_ALLOWED_HOSTS`.
 - **Private folders.** Notes in `vault/Local/` are left out of searches unless that space is asked for by name. Add more under `privacy.private_namespaces`. This is a filter, not a password: an AI with access to your files can still open them.
 - **What the AI reads goes to its provider.** If you use a cloud AI, the search results it receives are sent to that company like the rest of the chat. For notes that must never leave, use a local model.
@@ -475,6 +526,8 @@ New and edited notes are searchable a few seconds after you save them.
 | `engine/mcp_server.py` | Connects AI programs (MCP over stdio or HTTP) | One connection that every AI understands |
 | `engine/context_state.py` | Handoff, current work and freshness | Surviving compaction |
 | `engine/memory_classifier.py`, `memory_files.py` | Choose and write the memory tier | The memory stays tidy with any AI |
+| `engine/screen.py`, `engine/app/` | The ECE screen and what it can do | You should have the last word on what the AIs know |
+| `engine/app_window.py` | The icon and the window | Opening your memory should not need a terminal |
 | `engine/local_guard.py` | Refuses requests from web pages | Your browser should not be a way in |
 | `engine/omniscience.py` | The command line | Start, stop, check and connect from one place |
 | `engine/config.py` | Reads `vault/config.yaml` | Settings a person can read |
@@ -585,6 +638,7 @@ curl -X POST http://127.0.0.1:8765/capture \
 
 | Endpoint | Method | What it does |
 |---|---|---|
+| `/app` | GET | the ECE screen |
 | `/health` | GET | state, number of notes, model in use |
 | `/search` | POST | search; optional `namespaces`, `k` and `mode` |
 | `/search/grounded` | POST | search that also says whether the evidence is enough to answer |

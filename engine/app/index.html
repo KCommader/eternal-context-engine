@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ECE</title><meta name="theme-color" content="#07070f">
+<link rel="icon" href="/app/icon.png"><link rel="apple-touch-icon" href="/app/icon.png">
+<link rel="manifest" href="/app/app.webmanifest"><link rel="stylesheet" href="/app/app.css"></head><body>
+<div class="app">
+<header><img src="/app/icon.png" alt="" width="30" height="30"><h1 class="logo">ECE</h1><span class="state" id="count"></span><span class="ais" id="ais"></span></header>
+<main class="stage" id="stage">
+ <div class="ask"><form id="form"><input id="q" aria-label="Ask your memory" autocomplete="off" placeholder="Ask, or type &quot;remember…&quot;"><button class="go">Ask</button></form><div class="tries" id="tries"></div></div>
+ <canvas id="c" role="img" aria-label="Your memory. Notes near the center were used recently, notes at the edge are older. Use All notes for a list."></canvas>
+ <div class="list" id="list" hidden></div><div class="answers" id="answers" aria-live="polite" hidden></div>
+ <div class="tools" id="tools"><div class="key" id="key"></div><button class="act" id="grow">Watch it grow</button><button class="act" id="all" aria-pressed="false">All notes</button></div>
+ <aside class="sheet" id="sheet" aria-label="Note" tabindex="-1" hidden></aside>
+</main>
+<div class="side">
+ <section class="left" id="left"></section>
+ <section class="learn"><h2>What your AIs learned</h2><p>You have the last word on all of it.</p><div id="items"></div></section>
+</div></div>
+<div class="over" id="over" role="alertdialog" aria-labelledby="overt" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="/app/app.js"></script></body></html>

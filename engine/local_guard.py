@@ -55,7 +55,9 @@ class LocalGuard:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         origin = headers.get("origin")
         problem = None
-        if origin is not None and not allowed_origin(origin):
+        # On the network the key is the protection, and the engine's own page has the engine's address.
+        own_page = not self.check_host and (origin or "").partition("://")[2].lower() == headers.get("host", "-").lower()
+        if origin is not None and not own_page and not allowed_origin(origin):
             problem = "web pages from other sites cannot use this API"
         elif self.check_host and not allowed_host(headers.get("host", "")):
             problem = "unknown host name (see OMNI_ALLOWED_HOSTS)"

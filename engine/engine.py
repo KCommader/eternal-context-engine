@@ -2694,6 +2694,19 @@ def create_app(engine: OmniscienceEngine, host: str = API_HOST) -> FastAPI:
         if ROLE_RANK[role] < ROLE_RANK[required]:
             raise HTTPException(status_code=403, detail="Insufficient role for endpoint")
 
+    from screen import Screen, add_screen
+
+    screen = Screen(engine, vault_md_files, infer_namespace, lambda: PRIVATE_NAMESPACES, _lexical_tokens)
+    threading.Thread(target=screen.files, daemon=True).start()      # read the notes once, so the first visit is quick
+    add_screen(app, screen, require_role)
+
+    def _used(results: list[dict[str, Any]], query: str, agent: str) -> None:
+        """Remember what a search found. A problem here must not cost the AI its answer."""
+        try:
+            screen.found(results, query, "" if agent == "anonymous" or agent.startswith("token:") else agent)
+        except Exception as exc:
+            print(f"⚠️  usage: {exc}")
+
     @app.get("/health")
     def health(
         authorization: str | None = Header(default=None, alias="Authorization"),
@@ -2768,6 +2781,7 @@ def create_app(engine: OmniscienceEngine, host: str = API_HOST) -> FastAPI:
             require_grounded=req.require_grounded,
             enforce_contract=req.enforce_contract,
         )
+        _used(payload["results"], req.query, _agent_name(authorization, x_agent_name))
         return JSONResponse(
             {
                 "query": req.query,
@@ -2809,6 +2823,7 @@ def create_app(engine: OmniscienceEngine, host: str = API_HOST) -> FastAPI:
             require_grounded=req.require_grounded,
             enforce_contract=req.enforce_contract,
         )
+        _used(payload["results"], req.query, _agent_name(authorization, x_agent_name))
         return JSONResponse(
             {
                 "query": req.query,

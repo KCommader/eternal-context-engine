@@ -25,6 +25,8 @@ foreach ($dir in "Core", "Archive") {
     }
 }
 
+& $py (Join-Path $root "engine\omniscience.py") install-app
+
 Write-Host ""
-Write-Host "Setup complete. Fill in vault\Core\USER.md, then start the engine:"
-Write-Host "  .venv\Scripts\python engine\omniscience.py start"
+Write-Host "Setup complete. Open ECE with its icon in the Start menu, or with:"
+Write-Host "  .venv\Scripts\python engine\omniscience.py app"

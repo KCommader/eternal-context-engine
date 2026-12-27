@@ -56,6 +56,8 @@ done
 
 echo "      Vault ready at $VAULT"
 
+"$PY" "$ROOT/engine/omniscience.py" install-app >/dev/null && echo "      ECE icon added to your programs" || true
+
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""
 echo "  Setup complete."
@@ -66,11 +68,11 @@ echo "     vault/Core/USER.md"
 echo "     vault/Core/SOUL.md"
 echo "     vault/Core/COMPANY-SOUL.md"
 echo ""
-echo "  2. Open the vault in Obsidian:"
+echo "  2. If you like Obsidian, open the vault there too:"
 echo "     File → Open Vault → select the vault/ folder"
 echo ""
-echo "  3. Start the engine:"
-echo "     $PY engine/omniscience.py start"
+echo "  3. Open ECE with its icon, next to your other programs, or with:"
+echo "     $PY engine/omniscience.py app"
 echo ""
 echo "  4. Connect your AI via MCP or REST API:"
 echo "     See README.md for connection options."

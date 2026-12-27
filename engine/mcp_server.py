@@ -68,6 +68,7 @@ import os
 import sys
 import asyncio
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -115,6 +116,15 @@ SKILL_PATHS_ENV = os.environ.get("OMNI_SKILL_PATHS", "")
 # Bearer token protecting the HTTP MCP endpoint (separate from the engine key)
 MCP_KEY = os.environ.get("OMNI_MCP_KEY", "")
 MCP_DEFAULT_PORT = int(os.environ.get("OMNI_MCP_PORT", "8766"))
+
+# The AI program on the other side ("claude-code", "codex", ...), so a memory can say who saved it.
+CLIENT: ContextVar[str] = ContextVar("client", default="")
+
+
+def _client_name(raw: object) -> str:
+    name = re.sub(r"[^\w.-]+", "-", str(raw or "")).strip("-").lower()[:40]
+    return "" if name.startswith(("python", "node", "httpx", "curl", "mozilla", "undici", "go-http")) else name
+
 
 # ─── Tools ────────────────────────────────────────────────────────────────────
 
@@ -865,6 +875,8 @@ def _resolve_skill_matches(
 
 def _headers() -> dict:
     h = {"Content-Type": "application/json"}
+    if CLIENT.get():
+        h["X-Agent-Name"] = CLIENT.get()
     if ENGINE_API_KEY:
         h["Authorization"] = f"Bearer {ENGINE_API_KEY}"
     return h
@@ -981,7 +993,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
 
     elif name == "store":
         content = arguments.get("content", "").strip()
-        source = arguments.get("source", "conversation")
+        source = arguments.get("source") or CLIENT.get() or "conversation"
         agent_id = arguments.get("agent_id", "").strip()
         if not content:
             return "Nothing to store."
@@ -1389,7 +1401,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 open_questions=arguments.get("open_questions"),
                 next_actions=arguments.get("next_actions"),
                 files=arguments.get("files"),
-                source=arguments.get("source", "agent"),
+                source=arguments.get("source") or CLIENT.get() or "agent",
             )
             return (
                 "Updated active working set.\n"
@@ -1408,7 +1420,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 changed_files=arguments.get("changed_files"),
                 open_questions=arguments.get("open_questions"),
                 risks=arguments.get("risks"),
-                source=arguments.get("source", "agent"),
+                source=arguments.get("source") or CLIENT.get() or "agent",
             )
             return (
                 "Recorded session handoff.\n"
@@ -1426,7 +1438,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 status=arguments.get("status", "active"),
                 note=arguments.get("note", ""),
                 review_after_days=arguments.get("review_after_days"),
-                source=arguments.get("source", "agent"),
+                source=arguments.get("source") or CLIENT.get() or "agent",
             )
             return (
                 "Verified vault file freshness.\n"
@@ -1520,6 +1532,8 @@ async def handle_jsonrpc(request: dict) -> dict | None:
     params = request.get("params", {})
 
     if method == "initialize":
+        if name := _client_name((params.get("clientInfo") or {}).get("name")):
+            CLIENT.set(name)
         return {
             "jsonrpc": "2.0", "id": req_id,
             "result": {
@@ -1646,6 +1660,7 @@ async def run_http(port: int) -> None:
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid JSON")
 
+        CLIENT.set(_client_name(request.headers.get("User-Agent", "").split("/")[0]))
         response = await handle_jsonrpc(body)
         if response is None:
             return JSONResponse({})
