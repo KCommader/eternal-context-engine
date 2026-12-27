@@ -155,7 +155,7 @@ bash setup.sh
 
    For the others, see [Connect your AI](#connect-your-ai).
 
-On Windows run `powershell -ExecutionPolicy Bypass -File setup.ps1` in place of `bash setup.sh`, and use `.venv\Scripts\python` in place of `.venv/bin/python`. Development and testing happen on Linux; Windows and Mac have not been tested yet, so please open an issue if something fails there.
+On Windows run `powershell -ExecutionPolicy Bypass -File setup.ps1` in place of `bash setup.sh`, and use `.venv\Scripts\python` in place of `.venv/bin/python`. ECE works on Linux, Windows and Mac.
 
 ## Connect your AI
 
