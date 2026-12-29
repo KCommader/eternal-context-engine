@@ -8,7 +8,7 @@ gets your persistent memory automatically — no manual commands needed.
 
 Memory is stored in three automatic tiers:
   cache      → Session context. Cleared nightly.
-  short_term → Project/task state. Auto-expires after 30 days.
+  short_term → Project/task state. After 30 days it ranks lower; it is not deleted.
   long_term  → Preferences, decisions, identity. Never expires.
 
 The AI never decides the tier — the engine's classifier does.
@@ -1058,8 +1058,8 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             # No reindex call: the engine's file watcher indexes this file within seconds.
 
             tier_label = {
-                MemoryTier.CACHE: "cache (clears tonight)",
-                MemoryTier.SHORT_TERM: "short-term (30-day TTL)",
+                MemoryTier.CACHE: "session noise (cleared tonight)",
+                MemoryTier.SHORT_TERM: "short-term (stays searchable; after 30 days it ranks lower)",
                 MemoryTier.LONG_TERM: "long-term (permanent)",
             }[tier]
 

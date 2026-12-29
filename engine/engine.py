@@ -293,6 +293,8 @@ SOURCE_WEIGHTS: list[tuple[str, float]] = [
     ("skills/", 0.9),
     # Claude's folder holds curated notes the standing rules point to (PLAYBOOK);
     # other agent folders are mostly working files and copies.
+    # Whole conversations saved before a compaction: there to be found, never above a real note.
+    ("agents/claude/compactions/", 0.6),
     ("agents/claude/", 1.0),
     ("agents/", 0.85),
     # Archive/MEMORY.md and Archive/short/ are live memory; only expired notes

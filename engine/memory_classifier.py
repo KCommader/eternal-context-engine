@@ -5,7 +5,7 @@ Decides where a piece of content belongs in the memory tier hierarchy.
 
 Tiers:
   - cache      → Temporary session context. Cleared nightly. (vault/Cache/)
-  - short_term → Project/task state. Auto-expires after 30 days. (vault/Archive/short/)
+  - short_term → Project/task state. After 30 days it moves to Archive/short_expired: still searchable, ranked lower.
   - long_term  → Permanent preferences, decisions, identity. Never expires. (vault/Archive/MEMORY.md)
 
 The AI never decides the tier — this module does.
@@ -65,16 +65,11 @@ SHORT_TERM_PATTERNS = [
     (r"\b(in file|at line|function|class|module|branch|commit|pr #)\b", "code_context", 0.65),
 ]
 
-# Cache: session noise, greetings, one-off questions — expires tonight
+# Cache is deleted every night, so only what is clearly noise goes there: a greeting, a question,
+# a remark with no fact in it. A short note with "check", "list" or "today" in it is still a note.
 CACHE_PATTERNS = [
-    # Greetings and filler
-    (r"^(hi|hello|hey|what'?s up|good morning|good night|thanks?|thank you|ok|okay|sure|got it)\b", "greeting", 0.9),
-    # Single-use questions
-    (r"\b(what is|how do i|can you|could you|please|just|quick question)\b", "question", 0.6),
-    # Session-specific commands
-    (r"\b(show me|list|print|display|run|execute|check|verify)\b", "command", 0.55),
-    # Time-bounded to today
-    (r"\b(today|right now|at the moment|this session|just now)\b", "ephemeral", 0.7),
+    (r"^(hi|hello|hey|what'?s up|good morning|good night|thanks?|thank you|ok|okay|sure|got it)\b(\W+[^\W\d]+){0,3}\W*$", "greeting", 0.9),
+    (r"\?\s*$", "question", 0.6),
 ]
 
 # High-signal override keywords — these force long-term regardless of other signals
@@ -89,8 +84,9 @@ FORCE_LONG_TERM = [
 
 # High-signal override keywords — these force cache regardless of other signals
 FORCE_CACHE = [
-    r"\b(ignore this|test(ing)?|just checking|throwaway|scratch)\b",
-    r"\b(lol|haha|hehe|xd)\b",
+    r"\b(ignore this|just (checking|testing)|throwaway)\b",
+    r"^\W*(this is )?(just |only )?(a )?(quick )?test(ing)?( \d+)?\W*$",
+    r"^\W*(lol|haha|hehe|xd)\b",
 ]
 
 
@@ -135,8 +131,8 @@ def classify(content: str) -> ClassificationResult:
     st_score, st_cat, st_reason = _score_patterns(text, SHORT_TERM_PATTERNS)
     ca_score, ca_cat, ca_reason = _score_patterns(text, CACHE_PATTERNS)
 
-    # Length signal: very short content is likely cache noise
-    if words < 4:
+    # One to three words with no number or label ("nice one") carry no fact; "Gate code 4471" does.
+    if words < 4 and not re.search(r"[\d:=@/]", text):
         ca_score = max(ca_score, 0.7)
 
     # Long, structured content with multiple sentences → probably worth keeping

@@ -119,6 +119,14 @@ bootstrap_agent(agent="claude", reason="compact_recovery")
 
 The AI is pointed to your Core files, the last handoff and the current work, and reads them again. Not a summary of a summary: the actual files.
 
+**In Claude Code it can be automatic.** Turn it on once:
+
+```bash
+.venv/bin/python engine/omniscience.py autosave on
+```
+
+From then on, right before each compaction, ECE saves the conversation to your vault (`Agents/claude/compactions/`): what you wrote and what the AI answered, word for word, and which files it changed (only a single message over 50,000 characters, like a pasted log, loses its middle). Right after, the AI gets the last part back and knows where the whole record is. It doesn't depend on the AI remembering to save, no model is called, and nothing leaves your computer. Text that looks like a password or a key is replaced by `[hidden]`; no filter catches everything, so don't paste secrets in a chat. `autosave off` turns it off. In other programs the save depends on the AI following the instructions below.
+
 `setup-ai claude-code` writes a `CLAUDE.md` that asks Claude Code to do this in every session. For other programs add this to your system prompt:
 
 ```
@@ -449,9 +457,9 @@ Not everything deserves to be remembered forever. ECE sorts what the AI saves in
 - **Some words always mean keep**: "remember this", "never forget", "important", "permanent".
 - **Long term**: "always", "never", "prefer", "we decided", "from now on", "tech stack".
 - **Current work**: "working on", "next step", "blocked", "pending", "this week", "for now".
-- **Session noise**: greetings, "just checking", "show me", "right now". Only for short remarks: a text of more than 12 words is never treated as noise.
+- **Session noise**: greetings, questions, "just checking", "this is a test". Only for short remarks: a text of more than 12 words is never treated as noise.
 - **If several rules match, the strongest one wins.** "We decided" weighs more than "this week".
-- **Size counts.** Fewer than 4 words looks like noise. A text of more than 30 words with several sentences leans towards long term.
+- **Size counts.** Fewer than 4 words with no number or label looks like noise ("nice one"), but "Gate code 4471" is kept. A text of more than 30 words with several sentences leans towards long term.
 - **When nothing matches, it is kept as current work.** Better to keep than to lose.
 
 The AI calls `store("...")` and the engine does the rest. That is the whole interface. If you want a model to decide instead, set `memory.classifier_mode` to `llm` or `hybrid` (needs [Ollama](https://ollama.com), also local).
@@ -537,6 +545,7 @@ Open a new terminal, and `ece status` does the same as the long version. Add `--
 | Command | What it does | When to use it |
 |---|---|---|
 | `setup-ai claude-code` | Connects that program to your memory. Also `claude-desktop`, `cursor` and `zed` | Once for each AI program, and again if you move the folder |
+| `autosave on`, `autosave off` | Claude Code saves each conversation to your vault right before it compacts it | Once, if you use Claude Code |
 | `setup-ai --http ADDRESS` | Prints the entry for another computer | When the memory lives on a home server |
 | `mcp-start --key KEY` | Shares the memory on your network, on port 8766 | On the computer that keeps the vault |
 | `mcp-status`, `mcp-stop` | Shows or stops that sharing | |
@@ -837,6 +846,7 @@ They use a temporary vault and never touch your notes. The first run downloads t
 | `test_chunker.py` | How notes are split into pieces |
 | `test_classifier.py` | Which memory tier each text goes to |
 | `test_screen.py` | The screen and the icon: correct, forget, undo, and what must be refused |
+| `test_compaction_hook.py` | The automatic save before a compaction, and that it can never block the chat |
 | `test_mcp.py`, `test_setup_and_import.py` | Connecting AIs and importing old chats |
 | `test_skill_adapter.py` | Copying skills to each program |
 | `test_local_guard.py` | Web pages cannot read the vault |

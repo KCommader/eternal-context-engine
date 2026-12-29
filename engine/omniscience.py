@@ -19,6 +19,7 @@ Commands:
   mcp-stop         Stop the MCP HTTP server
   mcp-status       Show MCP server status
   setup-ai         Write MCP config for Claude Code, Desktop, Cursor, or Zed
+  autosave         Save each Claude Code conversation right before it is compacted
   backup           Snapshot vault + index to a timestamped archive
 """
 
@@ -796,6 +797,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup.set_defaults(func=cmd_setup_ai)
 
     # MCP HTTP server management
+    p_auto = sub.add_parser("autosave", help="Save each Claude Code conversation right before it is compacted")
+    p_auto.add_argument("state", choices=["on", "off"])
+    p_auto.add_argument("--vault", default=os.environ.get("OMNI_VAULT_PATH") or str(DEFAULT_VAULT), help="Vault path")
+    p_auto.set_defaults(func=cmd_autosave)
+
     p_mcp_start = sub.add_parser("mcp-start", help="Start MCP HTTP server in background (NAS / network)")
     p_mcp_start.add_argument("--vault", default=str(DEFAULT_VAULT), help="Vault path")
     p_mcp_start.add_argument("--port", type=int, default=DEFAULT_MCP_PORT, help=f"MCP port (default: {DEFAULT_MCP_PORT})")
@@ -969,6 +975,12 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
     print()
     print("Done. Run `python engine/omniscience.py doctor` to verify.")
     return 0
+
+
+def cmd_autosave(args: argparse.Namespace) -> int:
+    """Turn the save before each compaction on or off (Claude Code)."""
+    script = Path(__file__).resolve().parent / "compaction_hook.py"
+    return subprocess.call([sys.executable, str(script), "install" if args.state == "on" else "uninstall", "--vault", args.vault])
 
 
 def cmd_import_history(args: argparse.Namespace) -> int:

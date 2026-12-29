@@ -105,3 +105,24 @@ class TestEdgeCases:
         result = classify("")
         # Should not crash, tier doesn't matter as long as it returns
         assert result.tier in (MemoryTier.CACHE, MemoryTier.SHORT_TERM, MemoryTier.LONG_TERM)
+
+
+@pytest.mark.skipif(not _CLASSIFIER_AVAILABLE, reason="memory_classifier not available")
+@pytest.mark.parametrize("fact", [
+    "Today Ana signed the lease.",
+    "Check the oven at 350 for twenty minutes.",
+    "The test server runs on port 9000.",
+    "Ana's list has the approved suppliers.",
+    "Gate code 4471",
+    "Ana: 555-0199",
+    "Thanks to Ana we got the loan.",
+    "Print the menu on thick paper.",
+])
+def test_a_short_fact_is_never_deleted_at_night(fact):
+    assert classify(fact).tier != MemoryTier.CACHE
+
+
+@pytest.mark.skipif(not _CLASSIFIER_AVAILABLE, reason="memory_classifier not available")
+@pytest.mark.parametrize("noise", ["thanks a lot!", "this is a test", "What time is it?", "lol nice", "just testing, ignore this"])
+def test_noise_is_still_cleared(noise):
+    assert classify(noise).tier == MemoryTier.CACHE

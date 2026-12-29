@@ -72,7 +72,7 @@ function toast(text, undo) {
 async function load() {
   let m;
   try { m = await api('map'); } catch (e) { return tell(e); }
-  const now = JSON.stringify({...m, now: 0}); if (now === seenMap) return; seenMap = now;      // nothing new: leave the page alone
+  const now = JSON.stringify({...m, now: 0}); if (now === seenMap) return; seenMap = now; wake();      // nothing new: leave the page alone
   M = m; const old = new Map(N.map(n => [n.id, n]));
   let rows = m.nodes;
   if (innerWidth <= 620) { const room = {core: 4, know: 14, mem: 10, skill: 5}; rows = rows.filter(n => room[n.kind]-- > 0); }
@@ -169,7 +169,7 @@ async function ask(q) {
   if (mine !== turn) return;
   shut(); fit(); list(false); N.forEach(n => { if (n.guest) n.gone = true; });
   lit = r.answers.map(a => { let n = N.find(m => m.id === a.id); if (!n) { n = {...a, guest: true}; N.push(n); } n.gone = false; return n; });
-  link(); place();
+  link(); place(); wake();
   const words = [...new Set(q.toLowerCase().match(/[\p{L}\d]{4,}/gu) || [])].map(w => w.slice(0, Math.max(4, w.length - 2)));
   const mark = text => text.split(/([\p{L}\d]+)/u).map(w => words.some(v => w.toLowerCase().startsWith(v)) ? el('mark', {}, w) : w);
   const A = $('answers');
@@ -309,8 +309,12 @@ function step(h) {
     n.vx += n.ax * h; n.vy += n.ay * h; n.x += n.vx * h; n.y += n.vy * h;
   }
 }
+// At rest the map drifts a few pixels a second: 20 drawings a second look the same and cost half.
+let brisk = 0; const wake = () => { brisk = performance.now() + 2500; };
+for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'resize']) addEventListener(e, wake, {capture: true, passive: true});
 function draw(ms) {
   requestAnimationFrame(draw);
+  if (ms > brisk && !play && !grab && ms - last < 45) return;
   const dt = Math.min(ms - last, 50) / 1000; last = ms;
   if (!W || document.hidden || cv.hidden) return;
   paint(dt);
