@@ -16,6 +16,12 @@
 
 </div>
 
+<p align="center">
+  <img src="assets/demo.webp" width="100%" style="max-width:900px;" alt="ECE in 80 seconds. You tell Claude a decision, it lands in the memory map, and Antigravity, Codex and Grok know it too. Before compaction the AI saves to ECE, and after it the AI reads its notes back and continues. An old memory is deleted with one click on Forget.">
+</p>
+
+<p align="center"><sub>Sample data. The Codex and Grok replies are written examples.</sub></p>
+
 Your AI shouldn't start from scratch every session. And the longer you talk to it, the more it forgets, contradicts itself and hallucinates.
 
 **ECE fixes the memory part.** It gives your AI a permanent, searchable long-term memory, stored on your computer as plain Markdown files that you can read and edit.

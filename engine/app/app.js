@@ -15,8 +15,8 @@ const button = (text, onclick, cls = 'act') => el('button', {class: cls, type: '
 
 // ── Words ─────────────────────────────────────────────────────────────────────
 const NAMES = {'claude-code': 'Claude Code', 'claude-ai': 'Claude', 'claude-desktop': 'Claude', 'claude': 'Claude', 'codex-mcp-client': 'Codex', 'codex': 'Codex',
-  'cursor-vscode': 'Cursor', 'gemini-cli-mcp-client': 'Gemini', 'gemini-cli': 'Gemini', 'chatgpt': 'ChatGPT', 'you': 'you', 'user': 'you', 'user_stated': 'you'};
-const who = by => !by || by.length > 28 || ['conversation', 'agent', 'ai', 'manual', 'ece', 'unknown'].includes(by) ? '' : NAMES[by] || by.replace(/[-_]+/g, ' ').replace(/^\p{L}/u, c => c.toUpperCase());
+  'cursor-vscode': 'Cursor', 'gemini-cli-mcp-client': 'Gemini', 'gemini-cli': 'Gemini', 'chatgpt': 'ChatGPT', 'antigravity-client': 'Antigravity', 'you': 'you', 'user': 'you', 'user_stated': 'you'};
+const who = by => /^grok\b/.test(by) ? 'Grok' : !by || by.length > 28 || ['conversation', 'agent', 'ai', 'manual', 'ece', 'unknown'].includes(by) ? '' : NAMES[by] || by.replace(/[-_]+/g, ' ').replace(/^\p{L}/u, c => c.toUpperCase());
 const days = t => Math.max(0, (Date.now() / 1000 - t) / DAY);
 function ago(t) {
   const start = new Date(); start.setHours(0, 0, 0, 0);
@@ -86,7 +86,7 @@ function link() { const by = new Map(N.map(n => [n.id, n])); N.forEach(n => n.to
 function head() {
   $('count').replaceChildren(el('b', {}, many(M.total)), phone() ? '' : ' on ' + (/^(127\.|localhost)/.test(location.hostname) ? 'this' : 'your') + ' computer');
   const seen = new Map(); M.agents.forEach(([a, t]) => { const n = who(a); if (n && !(seen.get(n) > t)) seen.set(n, t); });
-  $('ais').replaceChildren(...[...seen].slice(0, 3).map(([n, t]) => { const on = Date.now() / 1000 - t < 900; return el('span', {class: on ? '' : 'off'}, on ? n : n + ', ' + ago(t)); }));
+  $('ais').replaceChildren(...[...seen].slice(0, 4).map(([n, t]) => { const on = Date.now() / 1000 - t < 900; return el('span', {class: on ? '' : 'off'}, on ? n : n + ', ' + ago(t)); }));
   if (!$('tries').childElementCount) {
     const titles = new Set(), top = M.nodes.filter(n => n.kind === 'know' && n.title.length < 32 && !titles.has(n.title) && titles.add(n.title)).sort((a, b) => b.used - a.used).slice(0, 3);
     $('tries').replaceChildren(...top.map(n => button(n.title, () => { $('q').value = n.title; ask(n.title); }, 'q')));
