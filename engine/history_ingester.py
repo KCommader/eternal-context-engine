@@ -36,7 +36,10 @@ from typing import Iterator
 # ── Vault and engine paths ─────────────────────────────────────────────────────
 
 _HERE = Path(__file__).parent
-_DEFAULT_VAULT = _HERE.parent / "vault"
+sys.path.insert(0, str(_HERE))
+from home import HOME  # noqa: E402
+
+_DEFAULT_VAULT = HOME / "vault"
 
 # ── Data model ─────────────────────────────────────────────────────────────────
 

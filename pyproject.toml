@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.26", "hatch-requirements-txt>=0.4"]
+build-backend = "hatchling.build"
+
+[project]
+name = "eternal-context-engine"
+dynamic = ["version", "dependencies"]
+description = "Eternal memory for any AI, on your own computer. One memory shared by Claude Code, Codex, Grok and any MCP client, saved before every compaction."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{ name = "KCommander" }]
+keywords = ["ai-memory", "mcp", "claude-code", "codex", "grok", "context", "compaction", "obsidian", "rag"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/KCommader/eternal-context-engine"
+Changes = "https://github.com/KCommader/eternal-context-engine/releases"
+
+[project.scripts]
+ece = "eternal_context_engine.cli:main"
+
+[tool.hatch.version]
+path = "engine/__version__.py"
+
+[tool.hatch.metadata.hooks.requirements_txt]
+files = ["engine/requirements.txt"]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["engine"]
+exclude = ["engine/*.sh", "__pycache__"]
+
+[tool.hatch.build.targets.wheel.sources]
+"engine" = "eternal_context_engine"
+
+[tool.hatch.build.targets.wheel.force-include]
+"vault" = "eternal_context_engine/template"
+
+[tool.hatch.build.targets.sdist]
+include = ["engine", "vault", "README.md", "LICENSE"]

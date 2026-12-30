@@ -22,7 +22,9 @@ from typing import Any, Callable
 
 import numpy as np
 
-MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
+from home import HOME
+
+MODELS_DIR = HOME / "models"
 WORDS = "embeddings.word_embeddings.weight"
 
 

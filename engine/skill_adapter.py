@@ -75,6 +75,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from home import HOME  # noqa: E402
+
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
@@ -82,7 +85,7 @@ _VAULT_ENV = os.environ.get("OMNI_VAULT_PATH", "")
 _DEFAULT_VAULT = (
     Path(_VAULT_ENV).expanduser().resolve()
     if _VAULT_ENV
-    else Path(__file__).parent.parent / "vault"
+    else HOME / "vault"
 )
 
 _SKILLS_SOURCE = _DEFAULT_VAULT / "Skills"

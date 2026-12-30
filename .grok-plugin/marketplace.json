@@ -1,0 +1,17 @@
+{
+  "name": "ece",
+  "owner": {
+    "name": "KCommander"
+  },
+  "metadata": {
+    "description": "The Eternal Context Engine plugin"
+  },
+  "plugins": [
+    {
+      "name": "ece",
+      "description": "Eternal memory for your AI, on your own computer. Saves each chat right before it is compacted, gives it back right after, and shares one memory between Claude Code, Codex and Grok.",
+      "category": "productivity",
+      "source": "./plugins/ece"
+    }
+  ]
+}

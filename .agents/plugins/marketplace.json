@@ -1,0 +1,20 @@
+{
+  "name": "ece",
+  "interface": {
+    "displayName": "ECE"
+  },
+  "plugins": [
+    {
+      "name": "ece",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ece"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

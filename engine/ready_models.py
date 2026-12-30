@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,8 +21,9 @@ from typing import Any
 import numpy as np
 
 from context_state import file_lock
+from home import HOME
 
-MODELS_DIR = Path(os.getenv("OMNI_MODELS_DIR") or Path(__file__).resolve().parent.parent / "models")
+MODELS_DIR = Path(os.getenv("OMNI_MODELS_DIR") or HOME / "models")
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,8 @@ def _download(spec: ReadyModel, name: str, sha256: str, target: Path) -> Path:
         if _sha256(part) != sha256:
             raise ValueError(f"{name} does not match its known fingerprint; it was deleted and not used")
         part.replace(target)
+    except urllib.error.URLError as exc:
+        raise SystemExit(f"Could not download the model ({exc.reason}). Check the internet connection and start ECE again.") from None
     finally:
         part.unlink(missing_ok=True)
     return target

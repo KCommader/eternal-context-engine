@@ -196,12 +196,16 @@ def _score_patterns(text: str, patterns: list[tuple]) -> tuple[float, str, str]:
 # ─── Tier → Vault Path ────────────────────────────────────────────────────────
 
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def tier_to_vault_path(tier: MemoryTier, vault: Path, category: str = "") -> Path:
     """Map a memory tier to its vault file path."""
-    today = datetime.utcnow().strftime("%Y-%m-%d")
+    today = _utc_now().strftime("%Y-%m-%d")
 
     if tier == MemoryTier.CACHE:
         cache_dir = vault / "Cache"
@@ -229,23 +233,37 @@ def already_saved(content: str, tier: MemoryTier, vault: Path, category: str = "
     target = tier_to_vault_path(tier, vault, category)
     if not target.exists():
         return False
-    stamp = r"^(?:- )?\[[^\]\n]*\] (?:— [^—\n]* — |\[[^\]\n]*\] )"
+    stamp = r"^(?:- )?\[[^\]\n]*\] (?:— [^—\n]* — |\[[^\]\n]*\] )(?:\[origin=[^\]\n]*\] )?"
     entry = re.compile(stamp + re.escape(content.strip()) + r"\s*$", re.M | re.I)
     return entry.search(target.read_text(encoding="utf-8", errors="ignore")) is not None
 
 
-def write_to_tier(content: str, tier: MemoryTier, vault: Path, category: str = "", source: str = "ai") -> Path:
+def _clean_origin(origin: str) -> str:
+    cleaned = re.sub(r"[\]\r\n]+", " ", str(origin or "")).strip()
+    return cleaned[:160]
+
+
+def write_to_tier(
+    content: str,
+    tier: MemoryTier,
+    vault: Path,
+    category: str = "",
+    source: str = "ai",
+    origin: str = "",
+) -> Path:
     """Write content to the correct vault tier file. Returns the file path."""
     target = tier_to_vault_path(tier, vault, category)
-    now_iso = datetime.utcnow().isoformat(timespec="seconds")
+    now_iso = _utc_now().isoformat(timespec="seconds")
+    clean_origin = _clean_origin(origin)
+    origin_tag = f"[origin={clean_origin}] " if clean_origin else ""
 
     if tier == MemoryTier.LONG_TERM:
         # Long-term: append as a structured bullet (dated, categorized)
         who = re.sub(r"[^\w.:-]+", "-", source).strip("-")[:40]
-        entry = f"- [{now_iso}{' ' + who if who else ''}] — {category} — {content.strip()}\n"
+        entry = f"- [{now_iso}{' ' + who if who else ''}] — {category} — {origin_tag}{content.strip()}\n"
     else:
         # Cache + short-term: timestamped log entry
-        entry = f"[{now_iso}] [{source}] {content.strip()}\n"
+        entry = f"[{now_iso}] [{source}] {origin_tag}{content.strip()}\n"
 
     from context_state import file_lock
 

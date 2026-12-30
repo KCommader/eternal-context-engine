@@ -84,6 +84,9 @@ def atomic_write_text(path: Path, text: str) -> None:
 ACTIVE_CONTEXT_PATH = "Core/ACTIVE_CONTEXT.md"
 SESSION_HANDOFF_PATH = "Core/SESSION_HANDOFF.md"
 FRESHNESS_PATH = "Core/FRESHNESS.md"
+REPLACED = "Archive/replaced"
+EARLIER = "## Earlier handoffs"
+EARLIER_KEPT = 8        # older ones move to Archive/replaced
 
 STATE_FILE_PATHS = {
     "active_context": ACTIVE_CONTEXT_PATH,
@@ -179,15 +182,39 @@ def read_markdown(vault: Path, relative_path: str) -> tuple[dict[str, Any], str,
     return metadata, body, full_path
 
 
-def write_markdown(vault: Path, relative_path: str, metadata: dict[str, Any], body: str) -> Path:
+def _inside(vault: Path, relative_path: str) -> Path:
     full_path = (vault / relative_path).resolve()
     if not str(full_path).startswith(str(vault.resolve())):
         raise PermissionError("Path traversal not allowed")
-    full_path.parent.mkdir(parents=True, exist_ok=True)
-    text = _frontmatter_text(metadata).rstrip() + "\n\n" + body.rstrip() + "\n"
-    with file_lock(full_path):
-        atomic_write_text(full_path, text)
     return full_path
+
+
+def _write_locked(full_path: Path, metadata: dict[str, Any], body: str) -> Path:
+    """Write while the caller holds file_lock(full_path)."""
+    atomic_write_text(full_path, _frontmatter_text(metadata).rstrip() + "\n\n" + body.rstrip() + "\n")
+    return full_path
+
+
+def write_markdown(vault: Path, relative_path: str, metadata: dict[str, Any], body: str) -> Path:
+    full_path = _inside(vault, relative_path)
+    with file_lock(full_path):
+        return _write_locked(full_path, metadata, body)
+
+
+def _lower_headings(text: str) -> str:
+    """Headings inside a saved text must not split the note that holds it."""
+    return re.sub(r"(?m)^#{1,3}(?=\s)", "####", text.strip())
+
+
+def keep_replaced(vault: Path, relative_path: str, text: str, by: str = "", when: str = "") -> None:
+    """Several AIs share the vault: what one of them replaces is kept in Archive/replaced, never lost."""
+    if not text.strip():
+        return
+    kept = vault / REPLACED / (relative_path.removesuffix(".md").replace("/", "-") + ".md")
+    entry = f"## {when or utc_now_iso()}{f', {by}' if by else ''}\n\n{_lower_headings(text)}\n"
+    with file_lock(kept):
+        old = kept.read_text(encoding="utf-8") if kept.exists() else f"# Replaced versions of {relative_path}\n"
+        atomic_write_text(kept, old.rstrip() + "\n\n" + entry)
 
 
 def _render_bullets(items: list[str], empty_label: str) -> str:
@@ -340,39 +367,52 @@ def update_working_set(
     files: list[str] | None = None,
     source: str = "agent",
 ) -> Path:
-    current = read_working_set(vault)
-    metadata = dict(current["metadata"])
-    metadata.update(
-        {
-            "type": "state",
-            "state_id": "active-context",
-            "status": "active",
-            "last_verified": utc_now_iso(),
-            "review_after_days": int(metadata.get("review_after_days", 3) or 3),
-            "updated_by": source,
-            "active_project": project or metadata.get("active_project", ""),
-            "active_mission": mission or metadata.get("active_mission", ""),
-        }
-    )
+    ensure_state_files(vault)
+    path = _inside(vault, ACTIVE_CONTEXT_PATH)
+    with file_lock(path):        # read and write in one turn, or two AIs writing together lose one of the two
+        current = read_working_set(vault)
+        metadata = dict(current["metadata"])
+        metadata.update(
+            {
+                "type": "state",
+                "state_id": "active-context",
+                "status": "active",
+                "last_verified": utc_now_iso(),
+                "review_after_days": int(metadata.get("review_after_days", 3) or 3),
+                "updated_by": source,
+                "active_project": project or metadata.get("active_project", ""),
+                "active_mission": mission or metadata.get("active_mission", ""),
+            }
+        )
 
-    body = (
-        "# Active Context\n\n"
-        "## Mission\n"
-        f"{(mission or current['mission'] or 'No mission set.').strip()}\n\n"
-        "## Current Summary\n"
-        f"{(summary or current['summary'] or 'No summary set.').strip()}\n\n"
-        "## Current Priorities\n"
-        f"{_render_bullets(priorities if priorities is not None else current['priorities'], 'No priorities set.')}\n\n"
-        "## Constraints\n"
-        f"{_render_bullets(constraints if constraints is not None else current['constraints'], 'No constraints set.')}\n\n"
-        "## Open Questions\n"
-        f"{_render_bullets(open_questions if open_questions is not None else current['open_questions'], 'No open questions.')}\n\n"
-        "## Next Actions\n"
-        f"{_render_bullets(next_actions if next_actions is not None else current['next_actions'], 'No next actions set.')}\n\n"
-        "## Relevant Files\n"
-        f"{_render_bullets(files if files is not None else current['files'], 'No files listed.')}\n"
-    )
-    return write_markdown(vault, ACTIVE_CONTEXT_PATH, metadata, body)
+        body = (
+            "# Active Context\n\n"
+            "## Mission\n"
+            f"{(mission or current['mission'] or 'No mission set.').strip()}\n\n"
+            "## Current Summary\n"
+            f"{(summary or current['summary'] or 'No summary set.').strip()}\n\n"
+            "## Current Priorities\n"
+            f"{_render_bullets(priorities if priorities is not None else current['priorities'], 'No priorities set.')}\n\n"
+            "## Constraints\n"
+            f"{_render_bullets(constraints if constraints is not None else current['constraints'], 'No constraints set.')}\n\n"
+            "## Open Questions\n"
+            f"{_render_bullets(open_questions if open_questions is not None else current['open_questions'], 'No open questions.')}\n\n"
+            "## Next Actions\n"
+            f"{_render_bullets(next_actions if next_actions is not None else current['next_actions'], 'No next actions set.')}\n\n"
+            "## Relevant Files\n"
+            f"{_render_bullets(files if files is not None else current['files'], 'No files listed.')}\n"
+        )
+        if body.strip() != current["body"].strip() and "Set the current mission for the session" not in current["mission"]:
+            keep_replaced(vault, ACTIVE_CONTEXT_PATH, re.sub(r"\A# .*\n+", "", current["body"].lstrip()),
+                          str(current["metadata"].get("updated_by", "")), str(current["metadata"].get("last_verified", "")))
+        return _write_locked(path, metadata, body)
+
+
+def split_handoffs(body: str) -> tuple[str, list[str]]:
+    """The newest handoff without its title, and the earlier ones, newest first."""
+    latest, _, rest = body.partition(f"\n{EARLIER}\n")
+    earlier = [part.strip() for part in re.split(r"(?m)^(?=### )", rest) if part.strip()]
+    return re.sub(r"\A# .*\n+", "", latest.strip() + "\n").strip(), earlier
 
 
 def read_handoff(vault: Path) -> dict[str, Any]:
@@ -387,6 +427,7 @@ def read_handoff(vault: Path) -> dict[str, Any]:
         "changed_files": _extract_bullets(sections.get("changed files", "")),
         "open_questions": _extract_bullets(sections.get("open questions", "")),
         "risks": _extract_bullets(sections.get("risks", "")),
+        "earlier": split_handoffs(body)[1],
         "body": body,
     }
 
@@ -401,10 +442,22 @@ def record_handoff(
     risks: list[str] | None = None,
     source: str = "agent",
 ) -> Path:
-    current = read_handoff(vault)
-    metadata = dict(current["metadata"])
-    metadata.update(
-        {
+    """Write the newest handoff on top. The one it follows stays whole below it, whoever wrote it."""
+    if not summary.strip():
+        raise ValueError("summary is empty")
+    ensure_state_files(vault)
+    path = _inside(vault, SESSION_HANDOFF_PATH)
+    with file_lock(path):        # read and write in one turn, or two AIs writing together lose one of the two
+        metadata, old, _ = read_markdown(vault, SESSION_HANDOFF_PATH)
+        latest, earlier = split_handoffs(old)
+        if latest and "Write the latest durable handoff summary here." not in latest:
+            when = str(metadata.get("last_verified", ""))[:16].replace("T", " ")
+            earlier.insert(0, f"### {when} UTC, {metadata.get('updated_by') or 'agent'}\n\n{_lower_headings(latest)}")
+        for entry in reversed(earlier[EARLIER_KEPT:]):
+            title, _, text = entry.removeprefix("### ").partition("\n")
+            keep_replaced(vault, SESSION_HANDOFF_PATH, text, when=title)
+        metadata = {
+            **metadata,
             "type": "state",
             "state_id": "session-handoff",
             "status": "active",
@@ -412,21 +465,22 @@ def record_handoff(
             "review_after_days": int(metadata.get("review_after_days", 2) or 2),
             "updated_by": source,
         }
-    )
-    body = (
-        "# Session Handoff\n\n"
-        "## Latest Summary\n"
-        f"{summary.strip()}\n\n"
-        "## Next Actions\n"
-        f"{_render_bullets(next_actions or current['next_actions'], 'No next actions set.')}\n\n"
-        "## Changed Files\n"
-        f"{_render_bullets(changed_files or current['changed_files'], 'No changed files recorded.')}\n\n"
-        "## Open Questions\n"
-        f"{_render_bullets(open_questions or current['open_questions'], 'No open questions.')}\n\n"
-        "## Risks\n"
-        f"{_render_bullets(risks or current['risks'], 'No active risks recorded.')}\n"
-    )
-    return write_markdown(vault, SESSION_HANDOFF_PATH, metadata, body)
+        body = (
+            "# Session Handoff\n\n"
+            "## Latest Summary\n"
+            f"{_lower_headings(summary)}\n\n"
+            "## Next Actions\n"
+            f"{_render_bullets(next_actions or [], 'No next actions set.')}\n\n"
+            "## Changed Files\n"
+            f"{_render_bullets(changed_files or [], 'No changed files recorded.')}\n\n"
+            "## Open Questions\n"
+            f"{_render_bullets(open_questions or [], 'No open questions.')}\n\n"
+            "## Risks\n"
+            f"{_render_bullets(risks or [], 'No active risks recorded.')}\n"
+        )
+        if earlier:
+            body += f"\n{EARLIER}\n\n" + "\n\n".join(earlier[:EARLIER_KEPT]) + "\n"
+        return _write_locked(path, metadata, body)
 
 
 def verify_vault_file(
@@ -438,20 +492,22 @@ def verify_vault_file(
     review_after_days: int | None = None,
     source: str = "agent",
 ) -> Path:
-    metadata, body, full_path = read_markdown(vault, relative_path)
+    full_path = _inside(vault, relative_path)
     if not full_path.exists():
         raise FileNotFoundError(f"Not found: {relative_path}")
-    metadata = dict(metadata)
-    metadata["last_verified"] = utc_now_iso()
-    metadata["status"] = status.strip() or metadata.get("status", "active")
-    metadata["verified_by"] = source
-    if note.strip():
-        metadata["verified_note"] = note.strip()
-    if review_after_days is not None:
-        metadata["review_after_days"] = int(review_after_days)
-    elif "review_after_days" not in metadata:
-        metadata["review_after_days"] = 7
-    return write_markdown(vault, relative_path, metadata, body or full_path.read_text(encoding="utf-8"))
+    with file_lock(full_path):
+        metadata, body, _ = read_markdown(vault, relative_path)
+        metadata = dict(metadata)
+        metadata["last_verified"] = utc_now_iso()
+        metadata["status"] = status.strip() or metadata.get("status", "active")
+        metadata["verified_by"] = source
+        if note.strip():
+            metadata["verified_note"] = note.strip()
+        if review_after_days is not None:
+            metadata["review_after_days"] = int(review_after_days)
+        elif "review_after_days" not in metadata:
+            metadata["review_after_days"] = 7
+        return _write_locked(full_path, metadata, body or full_path.read_text(encoding="utf-8"))
 
 
 def refresh_freshness_report(

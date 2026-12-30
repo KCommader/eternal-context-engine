@@ -88,13 +88,16 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).parent))
 from local_guard import LocalGuard, is_local
 from memory_classifier import MemoryTier, already_saved, classify, write_to_tier
+from home import ECE, HOME  # noqa: E402
 from context_state import (
     ACTIVE_CONTEXT_PATH,
+    EARLIER,
     FRESHNESS_PATH,
     SESSION_HANDOFF_PATH,
     atomic_write_text,
     ensure_state_files,
     file_lock,
+    keep_replaced,
     read_handoff,
     read_working_set,
     record_handoff as write_session_handoff,
@@ -111,7 +114,7 @@ from __version__ import __version__ as SERVER_VERSION
 
 ENGINE_URL = os.environ.get("OMNI_ENGINE_URL", "http://127.0.0.1:8765")
 ENGINE_API_KEY = os.environ.get("OMNI_API_KEY", "")
-VAULT_PATH = Path(os.environ.get("OMNI_VAULT_PATH", Path(__file__).parent.parent / "vault"))
+VAULT_PATH = Path(os.environ.get("OMNI_VAULT_PATH", HOME / "vault"))
 SKILL_PATHS_ENV = os.environ.get("OMNI_SKILL_PATHS", "")
 
 # Bearer token protecting the HTTP MCP endpoint (separate from the engine key)
@@ -163,6 +166,48 @@ TOOLS = [
         }
     },
     {
+        "name": "compile_context",
+        "description": (
+            "Compile a cited, freshness-verified context pack strictly fitted to a token budget. "
+            "Every passage is verified against the live Markdown file on disk with exact line citations "
+            "(path:Lstart-Lend), file hash, and section breadcrumb; deleted/stale ghosts are skipped and "
+            "adjacent spans from the same file are merged. Zero extra LLM calls. "
+            "Use this when you want compact, high-precision context with provenance for a task."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Task or question to compile context for"
+                },
+                "token_budget": {
+                    "type": "integer",
+                    "description": "Maximum tokens in the returned context pack (default: 2000, range: 150-32000)",
+                    "default": 2000
+                },
+                "namespace": {
+                    "type": "string",
+                    "description": "Optional: filter to a namespace (e.g. 'company_core', 'knowledge', 'projects')"
+                },
+                "agent_id": {
+                    "type": "string",
+                    "description": "Optional: include this agent's private memory alongside shared vault"
+                },
+                "path_prefix": {
+                    "type": "string",
+                    "description": "Optional: restrict results to notes under a vault folder prefix"
+                },
+                "mode": {
+                    "type": "string",
+                    "description": "Search strictness: 'strict', 'balanced' (default), or 'exploratory'",
+                    "default": "balanced"
+                }
+            },
+            "required": ["query"]
+        }
+    },
+    {
         "name": "store",
         "description": (
             "Store something worth remembering. "
@@ -170,7 +215,8 @@ TOOLS = [
             "short-term (project/task state), or long-term (preference/decision). "
             "You don't need to classify it — just pass the content. "
             "Call this when you learn something the user would want recalled in future sessions. "
-            "Pass agent_id to write to that agent's private memory space instead of the shared vault."
+            "Pass agent_id to write to that agent's private memory space instead of the shared vault. "
+            "Pass origin to record the exact source file/line or session that produced this fact."
         ),
         "inputSchema": {
             "type": "object",
@@ -183,6 +229,10 @@ TOOLS = [
                     "type": "string",
                     "description": "Where this came from (e.g. 'conversation', 'user_stated', 'inferred')",
                     "default": "conversation"
+                },
+                "origin": {
+                    "type": "string",
+                    "description": "Optional provenance reference (e.g. 'Core/USER.md:L12' or 'session:2026-12-30')"
                 },
                 "agent_id": {
                     "type": "string",
@@ -451,7 +501,7 @@ TOOLS = [
     {
         "name": "record_handoff",
         "description": (
-            "Write the latest session handoff snapshot. "
+            "Write the newest session handoff. Earlier handoffs, from you or from other AIs, stay whole below it. "
             "Use this before ending a session or after completing a meaningful chunk of work."
         ),
         "inputSchema": {
@@ -923,6 +973,28 @@ async def _engine_search(
         return resp.json()
 
 
+async def _engine_compile_context(
+    query: str,
+    token_budget: int = 2000,
+    namespaces: list[str] | None = None,
+    path_prefix: str | None = None,
+    mode: str = "balanced",
+) -> dict:
+    payload: dict = {
+        "query": query,
+        "token_budget": max(150, min(int(token_budget or 2000), 32000)),
+        "mode": mode or "balanced",
+    }
+    if namespaces:
+        payload["namespaces"] = namespaces
+    if path_prefix:
+        payload["path_prefix"] = path_prefix
+    async with httpx.AsyncClient(timeout=45) as client:
+        resp = await client.post(f"{ENGINE_URL}/context/compile", json=payload, headers=_headers())
+        resp.raise_for_status()
+        return resp.json()
+
+
 def _read_vault_file(relative_path: str) -> str:
     if relative_path in {ACTIVE_CONTEXT_PATH, SESSION_HANDOFF_PATH, FRESHNESS_PATH}:
         ensure_state_files(VAULT_PATH)
@@ -1000,7 +1072,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 )
             for i, r in enumerate(results, 1):
                 score = r.get("similarity", r.get("score", 0))
-                source = r.get("path") or r.get("source", "unknown")
+                source = r.get("citation") or r.get("path") or r.get("source", "unknown")
                 text = r.get("text", "").strip()
                 parts.append(f"**[{i}] {source}** (similarity: {score:.2f})\n{text}")
             return "\n\n---\n\n".join(parts)
@@ -1011,13 +1083,43 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
         except Exception as e:
             return (
                 f"Engine not reachable at {ENGINE_URL}.\n"
-                f"Start it with: python engine/engine.py --vault ./vault --watch\n"
+                f"Start it with: {ECE} start\n"
+                f"Error: {e}"
+            )
+
+    elif name == "compile_context":
+        try:
+            agent_id = arguments.get("agent_id", "").strip()
+            namespace = arguments.get("namespace")
+            namespaces = None
+            if namespace:
+                namespaces = [namespace]
+                if agent_id:
+                    namespaces.append(f"agent_{agent_id.lower().replace(' ', '_')}")
+
+            pack = await _engine_compile_context(
+                query=arguments["query"],
+                token_budget=arguments.get("token_budget", 2000),
+                namespaces=namespaces,
+                path_prefix=arguments.get("path_prefix"),
+                mode=arguments.get("mode", "balanced"),
+            )
+            return pack.get("compiled_text") or "No verified context found in vault."
+        except httpx.TimeoutException:
+            return f"Context compile timed out at {ENGINE_URL}. The engine is up but busy; try again."
+        except httpx.HTTPStatusError as e:
+            return f"Engine at {ENGINE_URL} returned an error: {e.response.status_code} {e.response.text[:200]}"
+        except Exception as e:
+            return (
+                f"Engine not reachable at {ENGINE_URL}.\n"
+                f"Start it with: {ECE} start\n"
                 f"Error: {e}"
             )
 
     elif name == "store":
         content = arguments.get("content", "").strip()
         source = arguments.get("source") or CLIENT.get() or "conversation"
+        origin = arguments.get("origin", "").strip()
         agent_id = arguments.get("agent_id", "").strip()
         if not content:
             return "Nothing to store."
@@ -1026,20 +1128,24 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
         # under the agent_{id} namespace — isolated from the shared vault.
         # Shared writes (no agent_id) go through the normal classifier pipeline.
         if agent_id:
-            from datetime import datetime as _dt
+            from datetime import datetime as _dt, timezone as _tz
             safe_id = agent_id.lower().replace(" ", "_")
             agent_dir = VAULT_PATH / "Agents" / safe_id
             agent_dir.mkdir(parents=True, exist_ok=True)
-            date_stamp = _dt.utcnow().strftime("%Y-%m-%d")
+            now = _dt.now(_tz.utc).replace(tzinfo=None)
+            date_stamp = now.strftime("%Y-%m-%d")
             target = agent_dir / f"memory-{date_stamp}.md"
-            ts = _dt.utcnow().isoformat()
-            with target.open("a", encoding="utf-8") as f:
-                f.write(f"- [{ts}] [source={source}] — {content}\n")
+            ts = now.isoformat()
+            clean_origin = re.sub(r"[\]\r\n]+", " ", origin).strip()[:160]
+            origin_part = f" [origin={clean_origin}]" if clean_origin else ""
+            with file_lock(target), target.open("a", encoding="utf-8") as f:
+                f.write(f"- [{ts}] [source={source}]{origin_part} — {content}\n")
             # No reindex call: the engine's file watcher indexes this file within seconds.
             return (
                 f"Stored in **agent private memory** ({safe_id}).\n"
                 f"Namespace: agent_{safe_id}\n"
                 f"File: Agents/{safe_id}/{target.name}"
+                + (f"\nOrigin: {clean_origin}" if clean_origin else "")
             )
 
         result = classify(content)
@@ -1053,7 +1159,8 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 tier=tier,
                 vault=VAULT_PATH,
                 category=result.category,
-                source=source
+                source=source,
+                origin=origin,
             )
             # No reindex call: the engine's file watcher indexes this file within seconds.
 
@@ -1067,6 +1174,7 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 f"Stored as **{tier_label}**.\n"
                 f"Category: {result.category} (confidence: {result.confidence:.0%})\n"
                 f"File: {target.relative_to(VAULT_PATH).as_posix()}"
+                + (f"\nOrigin: {origin[:160]}" if origin else "")
             )
         except Exception as e:
             return f"Failed to store: {e}"
@@ -1225,6 +1333,9 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
         if personality:
             soul_path = agent_dir / "SOUL.md"
             with file_lock(soul_path):
+                old = soul_path.read_text(encoding="utf-8") if soul_path.exists() else ""
+                if old.strip() != personality:
+                    keep_replaced(VAULT_PATH, f"Agents/{agent_id}/SOUL.md", old)
                 atomic_write_text(soul_path, personality)
 
         # Update registry
@@ -1327,6 +1438,13 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
         search_query = " | ".join(part for part in [effective_task, target, agent] if part).strip() or agent
         priority_lines = "\n".join(f"- {item}" for item in working_set["priorities"]) or "- No priorities set."
         next_action_lines = "\n".join(f"- {item}" for item in handoff["next_actions"]) or "- No next actions recorded."
+        # Other chats may be in the middle of something else: name their work, the file has all of it.
+        earlier_lines = []
+        for entry in handoff["earlier"][:4]:
+            title, _, text = entry.removeprefix("### ").partition("\n")
+            gist = " ".join(re.sub(r"(?m)^#### .*$", "", text.split("#### Next Actions")[0]).split())
+            earlier_lines.append(f"- {title}: {gist[:200]}{'…' if len(gist) > 200 else ''}")
+        earlier_block = "### Earlier Handoffs (whole in vault://core/session-handoff)\n" + "\n".join(earlier_lines) + "\n\n" if earlier_lines else ""
         stale_lines = "\n".join(
             f"- {item['path']} — {item['freshness']} ({item['notes']})"
             for item in stale_entries[:8]
@@ -1396,8 +1514,11 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
             f"- summary: {working_set['summary'] or 'n/a'}\n\n"
             f"### Current Priorities\n"
             f"{priority_lines}\n\n"
+            f"### Latest Handoff ({handoff['metadata'].get('updated_by', 'n/a')})\n"
+            f"{handoff['summary'] or 'n/a'}\n\n"
             f"### Next Actions\n"
             f"{next_action_lines}\n\n"
+            f"{earlier_block}"
             f"## First Memory Search\n"
             f"- search_memory(query=\"{search_query}\")\n\n"
             f"## Recommended Skills\n"
@@ -1446,10 +1567,13 @@ async def handle_tool_call(name: str, arguments: dict) -> str:
                 risks=arguments.get("risks"),
                 source=arguments.get("source") or CLIENT.get() or "agent",
             )
+            latest, _, _ = _read_vault_file(SESSION_HANDOFF_PATH).partition(f"\n{EARLIER}\n")
+            kept = len(read_handoff(VAULT_PATH)["earlier"])
             return (
                 "Recorded session handoff.\n"
-                f"File: {path.relative_to(VAULT_PATH).as_posix()}\n\n"
-                f"{_read_vault_file(SESSION_HANDOFF_PATH)}"
+                f"File: {path.relative_to(VAULT_PATH).as_posix()}\n"
+                f"Earlier handoffs kept below it: {kept}\n\n"
+                f"{latest}"
             )
         except Exception as e:
             return f"Failed to record handoff: {e}"

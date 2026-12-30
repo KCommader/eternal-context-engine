@@ -5,6 +5,7 @@ Omniscience Thin Launcher
 Small wrapper to run Omniscience Engine like an app.
 
 Commands:
+  setup            Prepare your ECE folder, start ECE and say how to connect your AIs
   start            Start background engine process
   stop             Stop background engine process
   status           Show process status
@@ -30,14 +31,18 @@ import importlib
 import json
 import os
 import shlex
+import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from home import CODE, ECE, HOME as ROOT, POINTER  # noqa: E402
+
 ENGINE_SCRIPT = Path(__file__).resolve().with_name("engine.py")
 MCP_SCRIPT = Path(__file__).resolve().with_name("mcp_server.py")
 RUNTIME_DIR = ROOT / ".omniscience"
@@ -129,6 +134,97 @@ def _print_progress(state: dict[str, Any]) -> None:
         print(f"Ready: {health.get('files', 0)} notes in the index")
 
 
+def _template() -> Path:
+    """The empty vault that comes with ECE."""
+    packaged = CODE / "template"
+    return packaged if packaged.is_dir() else CODE.parent / "vault"
+
+
+def prepare_home(home: Path) -> list[str]:
+    """Create what is missing in your folder. A file that exists is never touched."""
+    vault, source, made = home / "vault", _template(), []
+    for folder in ("Core", "Archive", "Knowledge", "Skills"):
+        (vault / folder).mkdir(parents=True, exist_ok=True)
+    for src in sorted(source.rglob("*")) if source.is_dir() else []:
+        rel = src.relative_to(source)
+        # A copy from GitHub may hold your own notes next to the template: only the template is copied.
+        if not src.is_file() or (source.name == "vault" and src.suffix != ".example" and rel.as_posix() not in ("HOME.md", "config.yaml")):
+            continue
+        target = vault / rel.with_suffix("") if src.suffix == ".example" else vault / rel
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "xb") as fh:
+                fh.write(src.read_bytes())
+            made.append(target.relative_to(home).as_posix())
+    return made
+
+
+SERVICE = """[Unit]
+Description=ECE - Eternal Context Engine
+After=network.target
+
+[Service]
+Type=simple
+Environment="ECE_HOME={home}"
+ExecStart="{python}" "{script}" start --foreground
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def _autostart() -> str:
+    unit = Path.home() / ".config/systemd/user/ece.service"
+    if not shutil.which("systemctl"):
+        return "Starting at login needs Linux with systemd. Open ECE with its icon, or run: ece start"
+    script = str(Path(__file__).resolve())
+    if unit.exists() and script not in unit.read_text(encoding="utf-8"):
+        return f"{unit} belongs to another copy of ECE, so it was left as it is."
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(SERVICE.format(home=ROOT, python=sys.executable, script=script), encoding="utf-8")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
+    ok = subprocess.run(["systemctl", "--user", "enable", "--now", "ece.service"], check=False).returncode == 0
+    return "ECE starts by itself at every login." if ok else "systemd did not accept the service. Run: ece start"
+
+
+PLUGIN = "KCommader/eternal-context-engine"
+CONNECT = {
+    "claude": ("Claude Code", f"claude plugin marketplace add {PLUGIN}", "claude plugin install ece@ece"),
+    "codex": ("Codex", f"codex plugin marketplace add {PLUGIN}", "codex plugin add ece@ece"),
+    "grok": ("Grok", f"grok plugin marketplace add {PLUGIN}", "grok plugin install ece --trust"),
+}
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    """First run. Safe to repeat: it only adds what is missing."""
+    if args.home and Path(args.home).expanduser().resolve() != ROOT.resolve():
+        home = Path(args.home).expanduser().resolve()
+        POINTER.parent.mkdir(parents=True, exist_ok=True)
+        POINTER.write_text(str(home) + "\n", encoding="utf-8")
+        again = [sys.executable, str(Path(__file__).resolve()), "setup"]
+        again += ["--no-start"] * args.no_start + ["--autostart"] * args.autostart
+        return subprocess.call(again, env=os.environ | {"ECE_HOME": str(home)})
+    made = prepare_home(ROOT)
+    print(f"Your ECE folder: {ROOT}")
+    print(f"  {len(made)} files created" if made else "  everything was already there, nothing was changed")
+    if args.autostart:
+        print(_autostart())
+    elif not args.no_start:
+        print("Starting ECE. The first time it downloads its model (579 MB).")
+        if cmd_start(build_parser().parse_args(["start"])):
+            return 1
+    found = [value for name, value in CONNECT.items() if shutil.which(name)]
+    print("\nConnect your AI:")
+    for title, *commands in found or CONNECT.values():
+        print(f"\n  {title}")
+        for command in commands:
+            print(f"    {command}")
+    print("\nOpen the screen:  ece app\nTell it who you are:  " + str(ROOT / "vault/Core/USER.md"))
+    return 0
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     state = _read_state()
     if state and _is_process_running(int(state.get("pid", 0))):
@@ -147,6 +243,13 @@ def cmd_start(args: argparse.Namespace) -> int:
     if not vault.exists():
         print(f"Vault path not found: {vault}")
         return 1
+
+    with socket.socket() as probe:
+        probe.settimeout(1)
+        if probe.connect_ex(("127.0.0.1" if args.host == "0.0.0.0" else args.host, args.port)) == 0:
+            print(f"Port {args.port} is in use by another program, perhaps another copy of ECE. Nothing was started.")
+            print("Close it, or choose another port: start --port 8775")
+            return 1
 
     # Apply vault/config.yaml before spawning — the subprocess inherits these
     # env vars, so OMNI_* constants in engine.py pick them up at import time.
@@ -712,6 +815,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Omniscience launcher")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p_setup = sub.add_parser("setup", help="Prepare your ECE folder, start ECE and say how to connect your AIs")
+    p_setup.add_argument("--home", metavar="DIR", help="Folder for your notes, models and index (default: ~/ECE)")
+    p_setup.add_argument("--no-start", action="store_true", help="Only prepare the folder")
+    p_setup.add_argument("--autostart", action="store_true", help="Also start ECE at every login (Linux, systemd)")
+    p_setup.set_defaults(func=cmd_setup)
+
     p_start = sub.add_parser("start", help="Start engine in background")
     p_start.add_argument("--vault", default=str(DEFAULT_VAULT), help="Vault path")
     p_start.add_argument("--host", default=DEFAULT_HOST, help="API host (default: 127.0.0.1)")
@@ -892,7 +1001,7 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
 
     root = ROOT.resolve()
     vault = Path(args.vault).resolve()
-    mcp_script = (root / "engine" / "mcp_server.py").as_posix()
+    mcp_script = MCP_SCRIPT.as_posix()
     runtime = args.runtime
     http_host = getattr(args, "http", None)
     mcp_port = getattr(args, "mcp_port", DEFAULT_MCP_PORT)
@@ -917,7 +1026,7 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
             print("to the same key, and it will be part of the text above.")
             print()
         print("On your NAS / server, start the MCP HTTP server:")
-        print(f"  python engine/omniscience.py mcp-start --port {mcp_port} --key YOUR_KEY")
+        print(f"  {ECE} mcp-start --port {mcp_port} --key YOUR_KEY")
         print()
         print("HTTPS (recommended for internet access):")
         print("  Use Caddy or nginx as a reverse proxy in front of the MCP port.")
@@ -973,7 +1082,7 @@ def cmd_setup_ai(args: argparse.Namespace) -> int:
         print("  bootstrap_agent(reason='session_start')")
 
     print()
-    print("Done. Run `python engine/omniscience.py doctor` to verify.")
+    print(f"Done. Run `{ECE} doctor` to verify.")
     return 0
 
 

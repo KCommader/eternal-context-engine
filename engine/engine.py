@@ -59,6 +59,7 @@ from watchdog.observers import Observer
 
 import light_model
 import ready_models
+from context_compiler import compile_context as _compile_context, enrich_results_with_provenance
 from local_guard import LocalGuard, is_local
 from time_sense import note_date, path_date, recency_factor, time_intent
 
@@ -295,11 +296,14 @@ SOURCE_WEIGHTS: list[tuple[str, float]] = [
     # other agent folders are mostly working files and copies.
     # Whole conversations saved before a compaction: there to be found, never above a real note.
     ("agents/claude/compactions/", 0.6),
+    ("agents/codex/compactions/", 0.6),
+    ("agents/grok/compactions/", 0.6),
     ("agents/claude/", 1.0),
     ("agents/", 0.85),
     # Archive/MEMORY.md and Archive/short/ are live memory; only expired notes
     # and the retired June vault copy are history.
     ("archive/short_expired/", 0.7),
+    ("archive/replaced/", 0.5),
     ("archive/from-", 0.7),
     ("archive/", 1.0),
     ("migration/", 0.6),
@@ -686,6 +690,20 @@ class SearchRequest(BaseModel):
     min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
     require_grounded: bool = False
     enforce_contract: bool | None = None
+
+
+class CompileContextRequest(BaseModel):
+    query: str = Field(min_length=1)
+    token_budget: int = Field(default=2000, ge=150, le=32000)
+    namespaces: list[str] | None = None
+    exclude_namespaces: list[str] | None = None
+    tags: list[str] | None = None
+    path_prefix: str | None = None
+    mode: str = Field(default=DEFAULT_SEARCH_MODE)
+    trusted_only: bool = False
+    min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
+    include_stale: bool = False
+    max_per_file: int | None = Field(default=None, ge=1, le=10)
 
 
 class CaptureRequest(BaseModel):
@@ -2338,6 +2356,7 @@ class OmniscienceEngine:
             ordered = rescored + tail
 
         results = _diverse_top(ordered, top_k)
+        enrich_results_with_provenance(self.vault, results)
 
         # Final hardware-aware note: On CONSTRAINED devices the hybrid (especially BM25)
         # carries more of the "understanding" load because we deliberately avoid the reranker.
@@ -2446,6 +2465,36 @@ class OmniscienceEngine:
             enforce_contract=None,
         )
         return payload["results"]
+
+    def compile_context(
+        self,
+        query: str,
+        token_budget: int = 2000,
+        namespaces: list[str] | None = None,
+        exclude_namespaces: list[str] | None = None,
+        tags: list[str] | None = None,
+        path_prefix: str | None = None,
+        mode: str = DEFAULT_SEARCH_MODE,
+        trusted_only: bool = False,
+        min_similarity: float | None = None,
+        include_stale: bool = False,
+        max_per_file: int | None = None,
+    ) -> dict[str, Any]:
+        """Compile a cited, freshness-verified, token-budgeted context pack."""
+        return _compile_context(
+            engine=self,
+            query=query,
+            token_budget=token_budget,
+            namespaces=namespaces,
+            exclude_namespaces=exclude_namespaces,
+            tags=tags,
+            path_prefix=path_prefix,
+            mode=mode,
+            trusted_only=trusted_only,
+            min_similarity=min_similarity,
+            include_stale=include_stale,
+            max_per_file=max_per_file,
+        )
 
     def _check_store_rate(self, source: str) -> bool:
         """Return True if the source/agent is within the write rate limit."""
@@ -2834,6 +2883,30 @@ def create_app(engine: OmniscienceEngine, host: str = API_HOST) -> FastAPI:
                 "results": payload["results"],
             }
         )
+
+    @app.post("/context/compile")
+    def context_compile(
+        req: CompileContextRequest,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        x_agent_name: str | None = Header(default=None, alias="X-Agent-Name"),
+    ):
+        require_role("read", authorization)
+        _log(_agent_name(authorization, x_agent_name), "/context/compile", f"{req.query[:60]} (budget={req.token_budget})")
+        pack = engine.compile_context(
+            query=req.query,
+            token_budget=req.token_budget,
+            namespaces=req.namespaces,
+            exclude_namespaces=req.exclude_namespaces,
+            tags=req.tags,
+            path_prefix=req.path_prefix,
+            mode=req.mode,
+            trusted_only=req.trusted_only,
+            min_similarity=req.min_similarity,
+            include_stale=req.include_stale,
+            max_per_file=req.max_per_file,
+        )
+        _used(pack["items"], req.query, _agent_name(authorization, x_agent_name))
+        return JSONResponse(pack)
 
     @app.get("/policy/grounding")
     def policy_grounding(

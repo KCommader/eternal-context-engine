@@ -1,3 +1,5 @@
+<!-- mcp-name: io.github.KCommader/eternal-context-engine -->
+
 <p align="center">
   <img src="assets/ece-banner.png" width="100%" style="max-width:900px; border-radius:8px;" alt="Eternal Context Engine">
 </p>
@@ -119,13 +121,31 @@ bootstrap_agent(agent="claude", reason="compact_recovery")
 
 The AI is pointed to your Core files, the last handoff and the current work, and reads them again. Not a summary of a summary: the actual files.
 
-**In Claude Code it can be automatic.** Turn it on once:
+**In Claude Code, Codex and Grok it can be automatic.** Install the ECE plugin (one plugin works in all three):
 
 ```bash
-.venv/bin/python engine/omniscience.py autosave on
+# Claude Code
+claude plugin marketplace add KCommader/eternal-context-engine
+claude plugin install ece@ece
+
+# Codex
+codex plugin marketplace add KCommader/eternal-context-engine
+codex plugin add ece@ece
+
+# Grok
+grok plugin marketplace add KCommader/eternal-context-engine
+grok plugin install ece --trust
 ```
 
-From then on, right before each compaction, ECE saves the conversation to your vault (`Agents/claude/compactions/`): what you wrote and what the AI answered, word for word, and which files it changed (only a single message over 50,000 characters, like a pasted log, loses its middle). Right after, the AI gets the last part back and knows where the whole record is. It doesn't depend on the AI remembering to save, no model is called, and nothing leaves your computer. Text that looks like a password or a key is replaced by `[hidden]`; no filter catches everything, so don't paste secrets in a chat. `autosave off` turns it off. In other programs the save depends on the AI following the instructions below.
+Or turn on the Claude Code hook directly:
+
+```bash
+ece autosave on
+```
+
+From then on, right before each compaction, ECE saves the conversation to your vault (`Agents/<ai>/compactions/`): what you wrote and what the AI answered, word for word, and which files it changed (only a single message over 50,000 characters, like a pasted log, loses its middle). Right after, the AI gets the last part back and knows where the whole record is. It doesn't depend on the AI remembering to save, no extra model is called, and nothing leaves your computer. Text that looks like a password or a key is replaced by `[hidden]`; no filter catches everything, so don't paste secrets in a chat. `ece autosave off` turns it off.
+
+**Multiple AIs cannot overwrite each other.** Handoffs stack newest-first under a single file lock (8 kept in `Core/SESSION_HANDOFF.md`, older ones archived to `Archive/replaced/`), and replaced working sets or agent profiles are preserved rather than overwritten.
 
 `setup-ai claude-code` writes a `CLAUDE.md` that asks Claude Code to do this in every session. For other programs add this to your system prompt:
 
@@ -142,7 +162,22 @@ The state lives in `vault/Core/`:
 
 ## Quick start
 
-Needs Python 3.11 or newer and about 2 GB of free disk space.
+Needs Python 3.11 or newer, no Docker, no GPU, and no extra LLM. Works on Linux, Windows and Mac.
+
+**One-line install (recommended):**
+
+```bash
+uv tool install git+https://github.com/KCommader/eternal-context-engine
+ece setup
+```
+
+`ece setup` creates your vault in `~/ECE` (never overwriting existing notes), starts the engine, and prints the plugin command for every AI found on your machine. Then:
+
+1. Fill in `~/ECE/vault/Core/USER.md` (who you are), `SOUL.md` (how the AI should behave) and `COMPANY-SOUL.md` (your organization or project).
+2. Open the ECE screen any time with `ece app` (or the ECE icon).
+3. Connect your AI with the plugin commands above, or see [Connect your AI](#connect-your-ai).
+
+**Or install from source:**
 
 ```bash
 git clone https://github.com/KCommader/eternal-context-engine
@@ -150,26 +185,7 @@ cd eternal-context-engine
 bash setup.sh
 ```
 
-`setup.sh` creates `.venv`, installs what is needed, creates your vault files and adds the ECE icon to your programs. Then:
-
-1. Fill in `vault/Core/USER.md` (who you are), `vault/Core/SOUL.md` (how the AI should behave) and `vault/Core/COMPANY-SOUL.md` (your organization or project).
-2. Open ECE with its icon, or from the terminal:
-
-   ```bash
-   .venv/bin/python engine/omniscience.py app      # starts the engine and opens the window
-   .venv/bin/python engine/omniscience.py start    # only the engine, without a window
-   ```
-
-   The first start downloads the embedding model (579 MB) and reads your notes. Later starts work offline.
-3. Connect your AI. For Claude Code:
-
-   ```bash
-   .venv/bin/python engine/omniscience.py setup-ai claude-code
-   ```
-
-   For the others, see [Connect your AI](#connect-your-ai).
-
-On Windows run `powershell -ExecutionPolicy Bypass -File setup.ps1` in place of `bash setup.sh`, and use `.venv\Scripts\python` in place of `.venv/bin/python`. ECE works on Linux, Windows and Mac.
+`setup.sh` creates `.venv`, installs what is needed, creates your vault files and adds the ECE icon to your programs. On Windows run `powershell -ExecutionPolicy Bypass -File setup.ps1` in place of `bash setup.sh`, and use `.venv\Scripts\python` in place of `.venv/bin/python`. The first start downloads the embedding model (579 MB for Qwen3, or ~124 MB for Granite/MiniLM) and reads your notes; later starts work offline.
 
 ## Connect your AI
 
@@ -473,9 +489,22 @@ The AI calls `store("...")` and the engine does the rest. That is the whole inte
 5. At most two pieces per note are returned, so one long file cannot fill the answer.
 6. **Dates**: with words such as "today", "last week" or "latest" (English and Spanish), newer notes come first. The date comes from the heading, the file name or the note itself.
 
-Each result carries its file and section, so the AI can cite where something came from. When a result shares no words with the question, it is marked as a weak match to check first.
+Each result carries its exact file, line span (`path:L12-L28`), section breadcrumb and file hash, verified against the live Markdown file on disk. When a result shares no words with the question, it is marked as a weak match to check first.
+
+**Deterministic Context Compiler (`compile_context` / `POST /context/compile`):** instead of dumping raw chunks into a prompt, ECE can compile a single cited context pack strictly fitted to a `token_budget`. It verifies every passage against the live file on disk (skipping deleted notes and refreshing edited sections automatically before the watcher even finishes re-indexing), merges adjacent spans from the same file, deduplicates, and packs to budget with zero extra LLM calls.
 
 New and edited notes are searchable a few seconds after you save them.
+
+### Measured retrieval performance (LoCoMo)
+
+Evaluated across all 10 multi-session conversations of the public [LoCoMo](https://github.com/snap-research/locomo) dataset (1,536 evidence-labeled questions across Single-hop, Temporal, Multi-hop and Open-domain categories), ingesting **raw conversation turns only** as plain Markdown files — no summaries, no Docker, no GPU, and no extra LLM:
+
+| Model (ONNX CPU, local) | `compile_context` (2,000 tokens) | `search` Top-10 | Single-hop (2k / Top-10) | Temporal (2k / Top-10) | Multi-hop (2k / Top-10) | Token reduction | Median latency | Peak RAM |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Granite 97M int8** | **86.8%** | **91.4%** | 91.3% / 94.4% | 88.8% / 92.2% | 80.1% / 89.7% | **91.9%** (23.6k → 1.9k) | **43 ms** | **544 MB** |
+| **MiniLM-L12-v2** | **84.2%** | **87.4%** | 90.8% / 92.4% | 84.4% / 87.5% | 73.4% / 80.9% | **91.9%** (23.6k → 1.9k) | **40 ms** | **638 MB** |
+
+*Metric: deterministic gold-evidence hit rate (whether the exact ground-truth dialog turn appears inside the compiled/retrieved context), measured directly without an LLM judge.*
 
 ## Privacy and security
 
@@ -583,8 +612,9 @@ Open a new terminal, and `ece status` does the same as the long version. Add `--
 
 | Tool | What it does |
 |---|---|
-| `search_memory` | Search the vault by meaning, words and date |
-| `store` | Save a fact, preference or decision; the engine picks the memory tier |
+| `search_memory` | Search the vault by meaning, words and date, with exact `path:Lstart-Lend` citations |
+| `compile_context` | Compile a verified, deduplicated, cited context pack strictly fitted to a `token_budget` (no extra LLM) |
+| `store` | Save a fact, preference or decision (with optional `origin` provenance); the engine picks the memory tier |
 | `read_vault_file`, `list_vault`, `verify_vault_file` | Read a note, browse notes, mark a note as checked and up to date |
 | `bootstrap_agent` | Load who you are, the last handoff and the current work at the start of a session |
 | `record_handoff`, `update_working_set`, `pre_compaction_save` | Write down where the work stands before the chat ends or is summarized |
@@ -787,8 +817,9 @@ curl -X POST http://127.0.0.1:8765/capture \
 |---|---|---|
 | `/app` | GET | the ECE screen |
 | `/health` | GET | state, number of notes, model in use |
-| `/search` | POST | search; optional `namespaces`, `k` and `mode` |
+| `/search` | POST | search; optional `namespaces`, `k` and `mode` (returns exact `citation` line spans) |
 | `/search/grounded` | POST | search that also says whether the evidence is enough to answer |
+| `/context/compile` | POST | compile a live-verified, cited context pack fitted to `token_budget` |
 | `/capture` | POST | save a note |
 | `/vault/graph` | GET | notes and links as graph data |
 | `/admin/reindex`, `/admin/cleanup` | POST | update the index; tidy up |
@@ -806,7 +837,9 @@ ECE stands on four open pieces: **[LanceDB](https://lancedb.com)** keeps the vec
 | `engine/ready_models.py`, `light_model.py`, `light_tokenizer.py` | Download, check and run the embedding model | Good search without PyTorch |
 | `engine/time_sense.py` | Reads dates in questions and notes | "Last week" has to mean last week |
 | `engine/mcp_server.py` | Connects AI programs (MCP over stdio or HTTP) | One connection that every AI understands |
-| `engine/context_state.py` | Handoff, current work and freshness | Surviving compaction |
+| `engine/context_state.py` | Handoff, current work and freshness (stacked under one lock) | Surviving compaction without AIs overwriting each other |
+| `engine/context_compiler.py` | Live line-span provenance and token-budgeted context compiler | Cited, fresh context packs with zero extra LLM |
+| `engine/cli.py` | `ece` package entrypoint (`setup`, `mcp`, `hook`, engine commands) | One-line install with notes kept outside the code |
 | `engine/memory_classifier.py`, `memory_files.py` | Choose and write the memory tier | The memory stays tidy with any AI |
 | `engine/screen.py`, `engine/app/` | The ECE screen and what it can do | You should have the last word on what the AIs know |
 | `engine/app_window.py` | The icon and the window | Opening your memory should not need a terminal |
@@ -843,6 +876,8 @@ They use a temporary vault and never touch your notes. The first run downloads t
 |---|---|
 | `test_smoke.py` | The whole path once: index, search, save, repeat |
 | `test_search.py`, `test_lexical.py`, `test_time_sense.py` | Search by meaning, by exact words and by date |
+| `test_context_compiler.py` | Exact line citations, live disk refresh, span merging and strict token budgets |
+| `test_shared_notes.py`, `test_package.py` | Concurrent multi-AI write locks, stacked handoffs, `ece setup` and plugin agreement |
 | `test_chunker.py` | How notes are split into pieces |
 | `test_classifier.py` | Which memory tier each text goes to |
 | `test_screen.py` | The screen and the icon: correct, forget, undo, and what must be refused |

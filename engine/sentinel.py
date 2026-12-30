@@ -38,7 +38,9 @@ from typing import Any
 import httpx
 
 # ── Runtime paths ──────────────────────────────────────────────────────────────
-ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from home import HOME as ROOT  # noqa: E402
+
 RUNTIME_DIR = ROOT / ".omniscience"
 STATE_FILE = RUNTIME_DIR / "state.json"
 WATCHDOG_PID_FILE = RUNTIME_DIR / "watchdog.pid"

@@ -126,3 +126,74 @@ def test_the_command_turns_it_on_and_it_saves(run, tmp_path):
     event = json.dumps({"session_id": "real", "transcript_path": str(tmp_path / "chat.jsonl")}).encode()
     done = subprocess.run(command, shell=True, input=event, capture_output=True, timeout=30, env=env)
     assert done.returncode == 0 and len(run.notes()) == 1
+
+
+# ---- Codex and Grok -------------------------------------------------------------------------
+
+def call(tmp_path, action, event, **env):
+    env = os.environ | {"OMNI_VAULT_PATH": str(tmp_path / "vault"), "ECE_HOME": str(tmp_path)} | env
+    (tmp_path / "vault").mkdir(exist_ok=True)
+    done = subprocess.run([sys.executable, str(HOOK), action], input=json.dumps(event).encode(), capture_output=True, env=env, timeout=30)
+    assert done.returncode == 0 and not done.stderr, done.stderr
+    return done.stdout.decode("utf-8")
+
+
+def codex(kind, **payload):
+    return json.dumps({"type": kind, "payload": payload})
+
+
+def test_codex_saves_and_gets_it_back(tmp_path):
+    chat = tmp_path / "rollout-1.jsonl"
+    chat.write_text("\n".join([
+        codex("event_msg", type="user_message", message="before the first compaction"),
+        codex("compacted", message="old summary"),
+        codex("response_item", type="message", role="user", content=[{"type": "input_text", "text": "<environment_context>x</environment_context>"}]),
+        codex("event_msg", type="user_message", message="The gate code is 4471"),
+        codex("response_item", type="message", role="assistant", content=[{"type": "output_text", "text": "Noted."}]),
+        codex("event_msg", type="agent_message", message="Noted."),
+        codex("response_item", type="custom_tool_call", name="apply_patch", input="*** Begin Patch\n*** Update File: src/gate.py\n@@"),
+    ]), encoding="utf-8")
+    event = {"session_id": "s1", "transcript_path": str(chat), "cwd": "/w", "turn_id": "t", "hook_event_name": "PreCompact"}
+    assert call(tmp_path, "save", event) == ""        # Codex expects JSON or nothing here
+    note = next((tmp_path / "vault/Agents/codex/compactions").glob("*-s1.md")).read_text(encoding="utf-8")
+    assert "gate code is 4471" in note and note.count("Noted.") == 1 and "src/gate.py" in note
+    assert "environment_context" not in note and "before the first" not in note
+    del event["turn_id"]
+    assert "gate code is 4471" in call(tmp_path, "restore", event)
+
+
+def test_codex_without_event_messages(tmp_path):
+    chat = tmp_path / "rollout-2.jsonl"
+    chat.write_text(codex("response_item", type="message", role="user", content=[{"type": "input_text", "text": "# AGENTS.md instructions"}]) + "\n"
+                    + codex("response_item", type="message", role="user", content=[{"type": "input_text", "text": "Ship on Monday"}]), encoding="utf-8")
+    call(tmp_path, "save", {"session_id": "s2", "transcript_path": str(chat), "turn_id": "t"})
+    note = next((tmp_path / "vault/Agents/codex").rglob("*.md")).read_text(encoding="utf-8")
+    assert "Ship on Monday" in note and "AGENTS.md" not in note
+
+
+def test_grok_gets_it_back_with_the_next_tool_once(tmp_path):
+    chat = tmp_path / "grok/sessions/%2Fw/abc-1/updates.jsonl"
+    chat.parent.mkdir(parents=True)
+
+    def piece(who, text):
+        return json.dumps({"method": "session/update", "params": {"sessionId": "abc-1", "update": {
+            "sessionUpdate": f"{who}_message_chunk", "content": {"type": "text", "text": text}}}}) + "\n"
+    chat.write_text(piece("user", "Paint it blue") + piece("agent", "Painted ") + piece("agent", "blue."), encoding="utf-8")
+    event, home = {"hookEventName": "pre_compact", "sessionId": "abc-1", "cwd": "/w"}, {"GROK_HOME": str(tmp_path / "grok")}
+    assert call(tmp_path, "after-tool", event, **home) == ""
+    call(tmp_path, "save", event, **home)
+    note = next((tmp_path / "vault/Agents/grok/compactions").glob("*.md"))
+    assert "**AI:** Painted blue." in note.read_text(encoding="utf-8")
+    back = json.loads(call(tmp_path, "after-tool", event, **home))["hookSpecificOutput"]
+    assert back["hookEventName"] == "PostToolUse" and "Paint it blue" in back["additionalContext"]
+    assert call(tmp_path, "after-tool", event, **home) == ""
+    chat.write_text(chat.read_text(encoding="utf-8") + piece("user", "Now green"), encoding="utf-8")
+    call(tmp_path, "save", event, **home)
+    text = note.read_text(encoding="utf-8")
+    assert text.count("Paint it blue") == 1 and "Now green" in text
+
+
+def test_the_plugin_and_autosave_together_save_once(run):
+    run("save", CHAT)
+    run("save", CHAT)
+    assert run.notes()[0].read_text(encoding="utf-8").count("inglés y español") == 1

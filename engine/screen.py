@@ -55,6 +55,7 @@ _START = re.compile(r"^(?:- )?\[(20\d\d-\d\d-\d\d)([^\]\n]*)\] ")
 _LONG = re.compile(r"(— [^—\n]{0,60} — )")
 _SHORT = re.compile(r"(\[([^\]\n]*)\] )")
 _CAPTURE = re.compile(r"((?:#\S+ )?(?:\[namespace=[^\]\n]*\] )?\[source=([^\]\n]*)\] — )")
+_ORIGIN = re.compile(r"(\[origin=([^\]\n]*)\] )")
 _FRONT = re.compile(r"\A---\r?\n.*?\r?\n---\r?\n+", re.S)
 _WIKI = re.compile(r"\[\[([^\]|#\n]+)|\]\(([^)\s]+\.md)\)")
 
@@ -97,7 +98,7 @@ def _epoch(day: str, rest: str = "") -> float:
 class Entry:
     """One memory inside a log file. `head` is everything before its text."""
 
-    __slots__ = ("raw", "head", "text", "when", "by")
+    __slots__ = ("raw", "head", "text", "when", "by", "origin")
 
     def __init__(self, raw: str):
         self.raw = raw
@@ -105,6 +106,7 @@ class Entry:
         rest, self.by = raw[start.end():], start[2].partition(" ")[2].strip()
         self.when = _epoch(start[1], start[2])
         self.head = start.group()
+        self.origin = ""
         for pattern in (_LONG, _CAPTURE, _SHORT):
             if found := pattern.match(rest):
                 self.head += found[1]
@@ -112,6 +114,10 @@ class Entry:
                 if pattern is not _LONG:
                     self.by = found[2].strip()
                 break
+        if orig := _ORIGIN.match(rest):
+            self.head += orig[1]
+            self.origin = orig[2].strip()
+            rest = rest[orig.end():]
         self.text = rest.strip()
 
     def rewritten(self, text: str) -> str:

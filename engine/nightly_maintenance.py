@@ -25,7 +25,7 @@ from context_state import ensure_state_files, refresh_freshness_report
 from link_check import write_report
 from memory_files import rollover
 
-ROOT = Path(__file__).resolve().parent.parent
+from home import HOME as ROOT
 RUNTIME_DIR = ROOT / ".omniscience"
 STATE_FILE = RUNTIME_DIR / "state.json"
 NIGHTLY_LOG = RUNTIME_DIR / "nightly.log"
@@ -50,7 +50,7 @@ def _read_state() -> dict | None:
 
 
 def run_doctor(python_bin: str, vault: Path) -> int:
-    cmd = [python_bin, str(ROOT / "engine" / "omniscience.py"), "doctor", "--vault", str(vault)]
+    cmd = [python_bin, str(Path(__file__).resolve().with_name("omniscience.py")), "doctor", "--vault", str(vault)]
     _log("doctor: start")
     proc = subprocess.run(cmd, cwd=str(ROOT), text=True, capture_output=True, encoding="utf-8", errors="replace")
     if proc.stdout:
