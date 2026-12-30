@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.KCommader/eternal-context-engine",
+  "title": "Eternal Context Engine (ECE)",
+  "description": "Local, private long-term memory for any AI (Claude, Codex, Grok, Gemini, Cursor, Zed). Plain Markdown vault, hybrid LanceDB + BM25 search, live line-span citations, deterministic context compiler, and automatic pre-compaction save.",
+  "version": "2.5.0",
+  "repository": {
+    "url": "https://github.com/KCommader/eternal-context-engine",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "eternal-context-engine",
+      "version": "2.5.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

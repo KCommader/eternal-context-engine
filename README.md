@@ -15,6 +15,7 @@
 [![LanceDB](https://img.shields.io/badge/Vector%20DB-LanceDB-orange?style=flat-square)](https://lancedb.com)
 [![Obsidian](https://img.shields.io/badge/Vault-Obsidian%20ready-7C3AED?style=flat-square&logo=obsidian)](https://obsidian.md)
 [![License](https://img.shields.io/badge/License-AGPL%20v3%20%2F%20Commercial-blue?style=flat-square)](LICENSE)
+[![Glama MCP Server](https://glama.ai/mcp/servers/KCommader/eternal-context-engine/badges/score.svg)](https://glama.ai/mcp/servers/KCommader/eternal-context-engine)
 
 </div>
 
