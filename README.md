@@ -20,6 +20,8 @@
 
 </div>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-kcommader-eternal-context-engine-fdae0d0a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-kcommader-eternal-context-engine-fdae0d0a)
+
 <p align="center">
   <img src="assets/demo.webp" width="100%" style="max-width:900px;" alt="ECE in 80 seconds. You tell Claude a decision, it lands in the memory map, and Antigravity, Codex and Grok know it too. Before compaction the AI saves to ECE, and after it the AI reads its notes back and continues. An old memory is deleted with one click on Forget.">
 </p>
