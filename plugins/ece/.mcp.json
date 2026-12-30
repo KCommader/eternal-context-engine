@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ece": {
+      "command": "ece",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

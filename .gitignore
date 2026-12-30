@@ -34,8 +34,8 @@ backups/
 # Keys and per-machine settings
 .env
 .env.*
-.mcp.json
-.mcp.json.before-ece
+/.mcp.json
+/.mcp.json.before-ece
 /CLAUDE.md
 .claude/
 .cursor/
