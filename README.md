@@ -10,6 +10,7 @@
 
 ### Eternal memory for any AI. Local, private, portable.
 
+[![Release](https://img.shields.io/github/v/release/KCommader/eternal-context-engine?style=flat-square&color=22c55e)](https://github.com/KCommader/eternal-context-engine/releases)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-purple?style=flat-square)](https://modelcontextprotocol.io)
 [![LanceDB](https://img.shields.io/badge/Vector%20DB-LanceDB-orange?style=flat-square)](https://lancedb.com)
