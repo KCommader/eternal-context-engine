@@ -130,17 +130,42 @@ def _client_name(raw: object) -> str:
     return "" if name.startswith(("python", "node", "httpx", "curl", "mozilla", "undici", "go-http")) else name
 
 
+SERVER_INSTRUCTIONS = (
+    "Eternal Context Engine (ECE) provides local, Markdown-backed long-term memory, "
+    "session-compaction survival, and a cross-AI skill vault.\n"
+    "- Session lifecycle: Call bootstrap_agent at startup and after context compaction "
+    "(call register_agent once per agent on first connection if using an agent-private namespace).\n"
+    "- Retrieval: Use compile_context for token-budgeted, disk-verified excerpts with line citations; "
+    "search_memory for quick semantic snippets; list_vault and read_vault_file for known Markdown paths.\n"
+    "- Persistence: Use store for individual facts/preferences/decisions (auto-tiered), "
+    "update_working_set for shared active mission/priorities, record_handoff for shared session handoffs, "
+    "and pre_compaction_save before context-window compaction.\n"
+    "- Skills & freshness: Use resolve_skills to rank skills for a task, list_skills to browse/filter, "
+    "read_skill to load instructions, sync_skills after editing vault/Skills/, freshness_report to check "
+    "core file staleness, and verify_vault_file after confirming a file is current."
+)
+
 # ─── Tools ────────────────────────────────────────────────────────────────────
 
 TOOLS = [
     {
         "name": "search_memory",
         "description": (
-            "Semantic search across the entire knowledge vault. "
-            "Returns relevant context: preferences, decisions, project state, notes. "
-            "Call this at the START of any session to load relevant context, "
-            "and whenever you need to recall something."
+            "Run a read-only semantic search across the local Eternal Context Engine (ECE) Markdown vault "
+            "and return top-k ranked passages with file/line citations, similarity scores, and a grounding verdict. "
+            "Pass namespace to scope to one vault namespace; agent_id adds that agent's private namespace "
+            "(agent_<id>) when namespace is set (unfiltered searches already cover all indexed namespaces). "
+            "Returns a plain-text notice if nothing matches or if the local engine is unreachable. "
+            "Use for quick open-ended recall of preferences, decisions, or notes; use compile_context for "
+            "a strict token-budgeted, disk-verified pack, or read_vault_file when you know the exact path."
         ),
+        "annotations": {
+            "title": "Search Vault Memory",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -151,7 +176,9 @@ TOOLS = [
                 "k": {
                     "type": "integer",
                     "description": "Number of results (default: 5, max: 20)",
-                    "default": 5
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 20
                 },
                 "namespace": {
                     "type": "string",
@@ -168,12 +195,22 @@ TOOLS = [
     {
         "name": "compile_context",
         "description": (
-            "Compile a cited, freshness-verified context pack strictly fitted to a token budget. "
-            "Every passage is verified against the live Markdown file on disk with exact line citations "
-            "(path:Lstart-Lend), file hash, and section breadcrumb; deleted/stale ghosts are skipped and "
-            "adjacent spans from the same file are merged. Zero extra LLM calls. "
-            "Use this when you want compact, high-precision context with provenance for a task."
+            "Compile a read-only, freshness-verified context pack strictly fitted to token_budget with exact "
+            "path:Lstart-Lend citations, file hashes, and section breadcrumbs. "
+            "Verifies every chunk against the live Markdown file on disk, skips deleted or stale ghosts, "
+            "merges adjacent spans from the same file, and makes zero external or LLM calls. "
+            "mode controls strictness ('strict', 'balanced', 'exploratory'); path_prefix limits to a vault "
+            "subfolder; agent_id appends agent_<id> when namespace is also set. "
+            "Use when you need compact, high-precision context with provenance; use search_memory for fast "
+            "exploratory snippets or read_vault_file to load a full known file."
         ),
+        "annotations": {
+            "title": "Compile Cited Context Pack",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -184,7 +221,9 @@ TOOLS = [
                 "token_budget": {
                     "type": "integer",
                     "description": "Maximum tokens in the returned context pack (default: 2000, range: 150-32000)",
-                    "default": 2000
+                    "default": 2000,
+                    "minimum": 150,
+                    "maximum": 32000
                 },
                 "namespace": {
                     "type": "string",
@@ -200,6 +239,7 @@ TOOLS = [
                 },
                 "mode": {
                     "type": "string",
+                    "enum": ["strict", "balanced", "exploratory"],
                     "description": "Search strictness: 'strict', 'balanced' (default), or 'exploratory'",
                     "default": "balanced"
                 }
@@ -210,14 +250,23 @@ TOOLS = [
     {
         "name": "store",
         "description": (
-            "Store something worth remembering. "
-            "The engine automatically decides if this is cache (session noise), "
-            "short-term (project/task state), or long-term (preference/decision). "
-            "You don't need to classify it — just pass the content. "
-            "Call this when you learn something the user would want recalled in future sessions. "
-            "Pass agent_id to write to that agent's private memory space instead of the shared vault. "
-            "Pass origin to record the exact source file/line or session that produced this fact."
+            "Append a fact, preference, or decision to the local ECE vault with automatic tier classification. "
+            "Without agent_id, the engine classifies content into cache (cleared nightly), short_term "
+            "(ranks lower after 30 days), or long_term (permanent) and deduplicates exact prior text; "
+            "with agent_id, it appends a timestamped bullet to vault/Agents/<agent_id>/memory-YYYY-MM-DD.md "
+            "(not deduplicated). Non-destructive; returns the assigned tier, category/confidence, and relative "
+            "file path (or an already-saved notice). source defaults to the connected client or 'conversation'; "
+            "origin records optional file:line or session provenance. "
+            "Use for individual durable facts; use update_working_set for shared priorities, record_handoff "
+            "for shared session handoffs, or pre_compaction_save before context compaction."
         ),
+        "annotations": {
+            "title": "Store Memory Entry",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -244,7 +293,21 @@ TOOLS = [
     },
     {
         "name": "read_vault_file",
-        "description": "Read a specific file from the vault. Useful for loading identity files or project notes.",
+        "description": (
+            "Read and return the full raw UTF-8 text of one Markdown file from the local ECE vault by "
+            "vault-relative path. Read-only and local-only; blocks path traversal outside the vault and "
+            "returns an error message if the file is missing. "
+            "Use when you already know the exact path (e.g. Core/USER.md, Archive/MEMORY.md, or a citation "
+            "from search_memory). Use list_vault to discover paths, search_memory or compile_context for "
+            "topic search, read_skill for skills, and verify_vault_file to update freshness metadata."
+        ),
+        "annotations": {
+            "title": "Read Vault File",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -258,7 +321,21 @@ TOOLS = [
     },
     {
         "name": "list_vault",
-        "description": "List markdown files in a vault directory.",
+        "description": (
+            "Recursively list all Markdown (.md) files in a local ECE vault directory (or the entire vault "
+            "when directory is empty). Read-only and local-only; walks nested subdirectories and returns "
+            "newline-separated, vault-relative POSIX paths sorted alphabetically (unpaginated), or "
+            "'No markdown files found.' if the directory is missing or empty. "
+            "Use to discover paths before calling read_vault_file or verify_vault_file; do not use to search "
+            "note contents (use search_memory or compile_context) or skills (use list_skills)."
+        ),
+        "annotations": {
+            "title": "List Vault Markdown Files",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -273,11 +350,21 @@ TOOLS = [
     {
         "name": "migrate_history",
         "description": (
-            "Parse an AI provider export and write a full project history analysis "
-            "to vault/Migration/. Supports ChatGPT, Claude, and Gemini exports. "
-            "Output is gitignored — your data stays local. "
-            "Use this when migrating from another AI provider into ECE."
+            "Parse a local ChatGPT, Claude, or Gemini export and write a categorized project history "
+            "analysis to gitignored vault/Migration/. Local-only; overwrites any existing file with the same "
+            "output_name (or default <PROVIDER>_<DATE>_ANALYSIS.md). Returns provider, conversation count, "
+            "date range, top categories, output path, and file size, or an error string if detection fails. "
+            "provider='auto' inspects export_path to detect format; pass an explicit provider if detection fails. "
+            "Use once when importing exports from another AI provider; do not use for ongoing session memory "
+            "(use store or record_handoff instead)."
         ),
+        "annotations": {
+            "title": "Migrate AI Chat History",
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -302,9 +389,22 @@ TOOLS = [
     {
         "name": "list_skills",
         "description": (
-            "List the cross-AI skill catalog aggregated by ECE. "
-            "This includes native vault skills plus external libraries such as ~/.claude/skills."
+            "Browse or filter the cross-AI skill catalog aggregated by Eternal Context Engine (ECE) from "
+            "vault/Skills/, ~/.claude/skills, and OMNI_SKILL_PATHS. Read-only and local-only; deduplicates "
+            "synced copies (preferring vault), combines filters with AND semantics (query matches substrings; "
+            "source/category match exact lowercase values; target matches name/description/targets), and "
+            "returns up to limit (1-100, default 25; unpaginated) Markdown summary blocks with skill_id, "
+            "source, path, category, trigger, targets, and description. "
+            "Use to inventory or filter skills; use resolve_skills for task-ranked recommendations, "
+            "read_skill to load full instructions, and sync_skills to publish vault edits to runtimes."
         ),
+        "annotations": {
+            "title": "List Skill Catalog",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -331,7 +431,9 @@ TOOLS = [
                 "limit": {
                     "type": "integer",
                     "description": "Maximum number of skills to return (default: 25, max: 100)",
-                    "default": 25
+                    "default": 25,
+                    "minimum": 1,
+                    "maximum": 100
                 }
             }
         }
@@ -339,9 +441,21 @@ TOOLS = [
     {
         "name": "read_skill",
         "description": (
-            "Read the full contents of one registered skill. "
-            "Use after list_skills or resolve_skills to load the exact skill instructions."
+            "Read the full untruncated Markdown instructions and metadata of one registered skill. "
+            "Read-only and local-only; returns skill_id, source, path, category, trigger, targets, and full "
+            "body, or 'Skill not found. Use list_skills first.' when unmatched or when neither skill_id nor "
+            "name is supplied. skill_id (canonical '<source>:<slug>') is matched first; otherwise name is "
+            "matched case-insensitively and optionally narrowed by source. "
+            "Use after resolve_skills (ranked matches) or list_skills (catalog browse) to load skill rules; "
+            "use read_vault_file for ordinary non-skill vault notes."
         ),
+        "annotations": {
+            "title": "Read Skill Instructions",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -365,9 +479,21 @@ TOOLS = [
     {
         "name": "resolve_skills",
         "description": (
-            "Recommend the most relevant skills for a task, agent, or target stack. "
-            "Use this to map skill knowledge onto any AI runtime."
+            "Rank and recommend the most relevant ECE skills for a task, agent runtime, and optional "
+            "delivery target. Read-only and local-only; scores non-meta skills by token overlap across name, "
+            "description, targets, and body (boosting name/description and target/agent matches) and returns "
+            "up to limit (1-20, default 8) Markdown summaries ordered by descending score with skill_id, "
+            "score, matched tokens, and description (or a fallback notice suggesting list_skills). "
+            "Use before planning domain-specific work to find relevant skills; use list_skills to browse "
+            "without ranking, and follow up with read_skill to load the chosen skill's full instructions."
         ),
+        "annotations": {
+            "title": "Recommend Skills for Task",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -388,7 +514,9 @@ TOOLS = [
                 "limit": {
                     "type": "integer",
                     "description": "Maximum number of matches to return (default: 8, max: 20)",
-                    "default": 8
+                    "default": 8,
+                    "minimum": 1,
+                    "maximum": 20
                 }
             },
             "required": ["task"]
@@ -397,10 +525,21 @@ TOOLS = [
     {
         "name": "register_agent",
         "description": (
-            "Register this agent in the ECE network. "
-            "Creates a private vault namespace for the agent and saves its identity to the registry. "
-            "Call this once per agent on first connection. Subsequent calls update last_seen."
+            "Register an AI agent in the local ECE network registry and create its private namespace "
+            "(vault/Agents/<agent_id>/). Non-destructive and safe to re-call: normalizes agent_id to "
+            "lowercase underscores, preserves registered_at and prior host when omitted, updates last_seen, "
+            "and writes SOUL.md if personality is provided (archiving any replaced SOUL.md to Archive/replaced). "
+            "Returns confirmation with namespace path, timestamp, and next-step bootstrap_agent call. "
+            "Call once on first connection or when updating SOUL.md/host; use bootstrap_agent for normal "
+            "session startup and list_agents to inspect registered peers."
         ),
+        "annotations": {
+            "title": "Register Agent Namespace",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -414,16 +553,41 @@ TOOLS = [
     },
     {
         "name": "list_agents",
-        "description": "List all agents registered in the ECE network with their last_seen timestamp and host.",
+        "description": (
+            "List all AI agents registered in the local ECE network registry, including offline or idle peers. "
+            "Read-only and local-only; returns all registered agents (unpaginated, in registry order) as "
+            "Markdown sections with name, agent_id, host, private namespace, registered_at, and last_seen "
+            "(or a prompt to call register_agent if none exist). "
+            "Use to audit registered peers or look up agent_id values; use register_agent to enroll or update "
+            "an agent, and bootstrap_agent to load session context."
+        ),
+        "annotations": {
+            "title": "List Registered Agents",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "pre_compaction_save",
         "description": (
-            "Save agent context before the context window compacts. "
-            "Call this whenever you detect compaction is imminent or are about to end a long session. "
-            "Saves a LAST_SESSION.md snapshot to the agent's private namespace so bootstrap_agent can recover it."
+            "Append a timestamped recovery snapshot to vault/Agents/<agent_id>/LAST_SESSION.md before "
+            "context-window compaction or ending a long session. Append-only and non-destructive: never "
+            "overwrites prior snapshots (repeated calls add new timestamped entries and update last_seen). "
+            "context_summary records decisions and state; optional next_actions adds a Next Actions section "
+            "for post-compaction pickup. Returns saved path, UTC timestamp, and bootstrap_agent recovery hint. "
+            "Use for agent-private compaction survival; use record_handoff for shared cross-AI handoffs, "
+            "update_working_set for shared priorities, or store for individual long-term facts."
         ),
+        "annotations": {
+            "title": "Save Pre-Compaction Snapshot",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -437,10 +601,23 @@ TOOLS = [
     {
         "name": "bootstrap_agent",
         "description": (
-            "Generate a ECE startup packet for an AI agent. "
-            "Returns the core resources to load, the first search to run, the active working set, "
-            "and the skills to read. Use this at startup and after compaction."
+            "Generate an Eternal Context Engine (ECE) startup packet for an AI agent at session start or "
+            "post-compaction recovery. Local-only, non-destructive, and idempotent: initializes missing core "
+            "state templates if needed and, when agent_id is set, ensures vault/Agents/<agent_id>/ exists "
+            "and refreshes last_seen. Returns a Markdown packet with core resource URIs, working-set snapshot, "
+            "latest and earlier handoffs, a first search_memory query, up to limit (1-12, default 6) "
+            "recommended skills, freshness warnings, and (with agent_id) inline SOUL/IDENTITY/USER files plus "
+            "LAST_SESSION.md pointer. task tailors skill ranking and initial search (defaulting to working-set "
+            "mission/summary). Call first at startup and after compaction; do not use for mid-session lookups "
+            "(use compile_context, search_memory, or resolve_skills instead)."
         ),
+        "annotations": {
+            "title": "Bootstrap Agent Session",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -466,7 +643,9 @@ TOOLS = [
                 "limit": {
                     "type": "integer",
                     "description": "Maximum recommended skills to include (default: 6, max: 12)",
-                    "default": 6
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 12
                 },
                 "agent_id": {
                     "type": "string",
@@ -480,9 +659,23 @@ TOOLS = [
     {
         "name": "update_working_set",
         "description": (
-            "Update the canonical active working set. "
-            "Use this after major strategy changes, live incidents, or priority shifts so every agent reloads the same state."
+            "Merge updates into the shared canonical active working set (Core/ACTIVE_CONTEXT.md) so every "
+            "agent reloads the same mission and priorities. Partial-merge, file-locked, and non-destructive: "
+            "omitted or empty string fields (project, mission, summary) and omitted list fields (priorities, "
+            "constraints, open_questions, next_actions, files) preserve their existing values; passing an "
+            "explicit list replaces that section, and the prior version is archived to Archive/replaced. "
+            "Returns confirmation with the updated file path. "
+            "Use after major strategy changes, live incidents, or priority shifts; do not use for routine "
+            "facts (use store), end-of-session handoffs (use record_handoff), or private compaction saves "
+            "(use pre_compaction_save)."
         ),
+        "annotations": {
+            "title": "Update Shared Working Set",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -501,9 +694,22 @@ TOOLS = [
     {
         "name": "record_handoff",
         "description": (
-            "Write the newest session handoff. Earlier handoffs, from you or from other AIs, stay whole below it. "
-            "Use this before ending a session or after completing a meaningful chunk of work."
+            "Prepend a new shared session handoff to Core/SESSION_HANDOFF.md while keeping earlier handoffs "
+            "from all AIs intact below it. File-locked and non-destructive: shifts the previous handoff into "
+            "'## Earlier handoffs' (retaining 8 inline and archiving older ones to Archive/replaced); repeated "
+            "calls append new entries. summary is required; optional lists (next_actions, changed_files, "
+            "open_questions, risks) fill structured sections; source defaults to the connected client or 'agent'. "
+            "Returns confirmation with the updated file path (or an error if summary is empty). "
+            "Use before ending a session or finishing a milestone; use pre_compaction_save for agent-private "
+            "compaction snapshots, update_working_set for priority shifts, or store for single facts."
         ),
+        "annotations": {
+            "title": "Record Shared Session Handoff",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -520,16 +726,32 @@ TOOLS = [
     {
         "name": "verify_vault_file",
         "description": (
-            "Mark a vault file as freshly verified and attach freshness metadata. "
-            "Use this when you confirm a file is current so stale state can be detected later."
+            "Stamp YAML frontmatter freshness metadata (last_verified, status, verified_by, optional "
+            "verified_note, and review_after_days) on an existing vault Markdown file without altering its body. "
+            "File-locked, non-destructive, and idempotent: overwrites only freshness frontmatter keys "
+            "(defaulting review_after_days to 7 if omitted and absent), preserves all other frontmatter and "
+            "body text, and returns the verified relative path (or 'File not found' if missing). "
+            "Use after reviewing a file and confirming it is current; use freshness_report to check which "
+            "core files are stale, and read_vault_file to inspect file contents first."
         ),
+        "annotations": {
+            "title": "Verify Vault File Freshness",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Relative path within the vault"},
                 "status": {"type": "string", "description": "Declared file status (e.g. 'active', 'deprecated')", "default": "active"},
                 "note": {"type": "string", "description": "Optional verification note", "default": ""},
-                "review_after_days": {"type": "integer", "description": "Days before this file should be reviewed again"},
+                "review_after_days": {
+                    "type": "integer",
+                    "description": "Days before this file should be reviewed again",
+                    "minimum": 1
+                },
                 "source": {"type": "string", "description": "Who verified the file", "default": "agent"}
             },
             "required": ["path"]
@@ -538,16 +760,30 @@ TOOLS = [
     {
         "name": "freshness_report",
         "description": (
-            "Generate or read the freshness report for the core operating files. "
-            "Use this to catch stale identity docs, handoffs, or working state before they drift."
+            "Audit staleness of the six core ECE operating files (Core/USER.md, Core/SOUL.md, "
+            "Core/COMPANY-SOUL.md, Core/ACTIVE_CONTEXT.md, Core/SESSION_HANDOFF.md, Archive/MEMORY.md) "
+            "and return fresh/stale/missing counts plus a Markdown freshness table. "
+            "When write=true (default), persists the refreshed report to Core/FRESHNESS.md (overwriting that "
+            "generated file); pass write=false for a strictly read-only check. stale_days (default 7, min 1) "
+            "sets the fallback threshold for files without review_after_days frontmatter. "
+            "Use to catch stale identity docs, working state, or handoffs; follow up with verify_vault_file "
+            "to re-verify a reviewed file, or read_vault_file to inspect a specific note."
         ),
+        "annotations": {
+            "title": "Generate Core Freshness Report",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
                 "stale_days": {
                     "type": "integer",
                     "description": "Default review window in days when a file has no explicit metadata",
-                    "default": 7
+                    "default": 7,
+                    "minimum": 1
                 },
                 "write": {
                     "type": "boolean",
@@ -560,11 +796,23 @@ TOOLS = [
     {
         "name": "sync_skills",
         "description": (
-            "Sync vault/Skills/ to all connected AI runtimes (Claude Code, Gemini CLI, Codex, Custom AI). "
-            "Vault is the canonical source. Each runtime gets skills in its own native format. "
-            "Use this after adding or editing a skill so every AI gets the update automatically. "
-            "Set dry_run=true to preview what would be written without making changes."
+            "Sync canonical skills from vault/Skills/ into each connected AI runtime's native directory "
+            "(Claude Code, Gemini CLI, Codex, shared .agents, Custom AI), or import in reverse. "
+            "Local-only and idempotent: forward sync (reverse=false, default) overwrites auto-generated "
+            "runtime copies when changed, skips unchanged files, and never deletes orphan files in runtime "
+            "directories; reverse=true imports runtime skills into vault/Skills/ where vault always wins on "
+            "conflict; dry_run=true previews without writing files. runtimes narrows sync to named adapters "
+            "(empty syncs all installed). Returns per-runtime counts of written, unchanged (or dry-run), and "
+            "errored skills. Use after adding or editing skills; use list_skills, resolve_skills, or "
+            "read_skill to inspect skills without writing."
         ),
+        "annotations": {
+            "title": "Sync Skills Across AI Runtimes",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1687,7 +1935,8 @@ async def handle_jsonrpc(request: dict) -> dict | None:
             "result": {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                "instructions": SERVER_INSTRUCTIONS,
             }
         }
 

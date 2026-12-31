@@ -59,6 +59,8 @@ class TestInitialize:
         assert result["protocolVersion"] == "2024-11-05"
         assert "tools" in result["capabilities"]
         assert result["serverInfo"]["name"] == "ece"
+        assert isinstance(result.get("instructions"), str)
+        assert len(result["instructions"].strip()) > 40
 
     def test_version_from_single_source(self, jsonrpc_handler):
         from __version__ import __version__
@@ -93,6 +95,11 @@ class TestToolsList:
             assert "name" in tool
             assert "description" in tool
             assert "inputSchema" in tool
+            ann = tool.get("annotations")
+            assert isinstance(ann, dict), f"{tool['name']} missing MCP annotations"
+            assert isinstance(ann.get("title"), str) and ann["title"].strip()
+            for hint in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+                assert isinstance(ann.get(hint), bool), f"{tool['name']} missing {hint}"
 
 
 class TestResourcesList:
